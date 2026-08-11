@@ -83,6 +83,55 @@ def registrar_fin_historial(historial_id, leads_encontrados, leads_nuevos, estad
             cursor.close()
             conexion.close()
 
+def esta_saturado(giro, ciudad, organizacion_id=None):
+    """
+    Verifica en el historial de extracciones si la combinación está saturada.
+    Criterio: Las últimas 3 ejecuciones completadas en los últimos 30 días
+    de esta combinación de giro/ciudad tienen un porcentaje de duplicados >= 90%.
+    """
+    import datetime
+    try:
+        conexion = mysql.connector.connect(**DB_CONFIG)
+        cursor = conexion.cursor(dictionary=True)
+        
+        limite_fecha = (datetime.datetime.now() - datetime.timedelta(days=30)).strftime('%Y-%m-%d %H:%M:%S')
+        
+        if organizacion_id:
+            query = """SELECT leads_encontrados, leads_nuevos 
+                       FROM historial_extracciones 
+                       WHERE giro = %s AND ciudad = %s AND estado = 'completado' AND created_at >= %s AND organizacion_id = %s
+                       ORDER BY created_at DESC LIMIT 3"""
+            cursor.execute(query, (giro, ciudad, limite_fecha, organizacion_id))
+        else:
+            query = """SELECT leads_encontrados, leads_nuevos 
+                       FROM historial_extracciones 
+                       WHERE giro = %s AND ciudad = %s AND estado = 'completado' AND created_at >= %s AND organizacion_id IS NULL
+                       ORDER BY created_at DESC LIMIT 3"""
+            cursor.execute(query, (giro, ciudad, limite_fecha))
+            
+        runs = cursor.fetchall()
+        cursor.close()
+        conexion.close()
+        
+        # Se requieren al menos 3 corridas en los últimos 30 días para determinar saturación
+        if len(runs) < 3:
+            return False
+            
+        for r in runs:
+            encontrados = r.get('leads_encontrados', 0)
+            nuevos = r.get('leads_nuevos', 0)
+            if encontrados == 0:
+                return False
+            duplicados = encontrados - nuevos
+            tasa_duplicados = duplicados / encontrados
+            if tasa_duplicados < 0.90:
+                return False
+                
+        return True
+    except Exception as e:
+        print(f"[-] Error al verificar saturación: {e}")
+        return False
+
 def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tipo='automatica'):
     print("=" * 60)
     print(f"[*] PROCESANDO TAREA DE EXTRACCIÓN ({tipo.upper()})")
@@ -95,27 +144,62 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
     todos_los_leads = []
     
     try:
-        # --- FASE 1: GOOGLE MAPS ---
-        try:
-            leads_maps = motor_google_places(giro, ciudad)
-            todos_los_leads.extend(leads_maps)
-        except Exception as e:
-            print(f"[-] Fallo en Módulo Google Maps: {e}")
-            traceback.print_exc()
-
-        # --- FASE 2: VACANTES DE EMPLEO (Computrabajo) ---
+        # --- FASE 1: VACANTES DE EMPLEO (Computrabajo) ---
+        print("\n[*] [FASE 1] Iniciando búsqueda de Empleos (Computrabajo)...")
         try:
             leads_empleos = motor_empleos_y_enriquecimiento(giro, ciudad)
             todos_los_leads.extend(leads_empleos)
         except Exception as e:
             print(f"[-] Fallo en Módulo Empleos: {e}")
 
-        # --- FASE 3: DENUE INEGI ---
+        # --- FASE 2: DENUE INEGI ---
+        print("\n[*] [FASE 2] Iniciando búsqueda en DENUE (INEGI)...")
         try:
             leads_denue = motor_denue_y_enriquecimiento(giro, ciudad)
             todos_los_leads.extend(leads_denue)
         except Exception as e:
             print(f"[-] Fallo en Módulo DENUE: {e}")
+
+        # --- DETECTAR SI SE REQUIERE GOOGLE MAPS ---
+        # Evaluar cuántos leads nuevos tenemos de las fuentes gratuitas antes de ir a Google
+        telefonos_fases = [l['telefono_whatsapp'] for l in todos_los_leads if l.get('telefono_whatsapp')]
+        nuevos_estimados = len(telefonos_fases)
+        
+        if telefonos_fases:
+            try:
+                conexion_check = mysql.connector.connect(**DB_CONFIG)
+                cursor_check = conexion_check.cursor()
+                format_strings = ','.join(['%s'] * len(telefonos_fases))
+                if organizacion_id:
+                    cursor_check.execute(f"SELECT telefono_whatsapp FROM prospectos_scrapping WHERE telefono_whatsapp IN ({format_strings}) AND organizacion_id = %s", tuple(telefonos_fases) + (organizacion_id,))
+                else:
+                    cursor_check.execute(f"SELECT telefono_whatsapp FROM prospectos_scrapping WHERE telefono_whatsapp IN ({format_strings}) AND organizacion_id IS NULL", tuple(telefonos_fases))
+                existentes = {r[0] for r in cursor_check.fetchall()}
+                nuevos_estimados = len([t for t in telefonos_fases if t not in existentes])
+                cursor_check.close()
+                conexion_check.close()
+            except Exception as e:
+                print(f"[-] Error al estimar nuevos leads de fases gratuitas: {e}")
+
+        print(f"[*] Leads nuevos estimados de fuentes gratuitas: {nuevos_estimados}")
+        
+        ejecutar_maps = True
+        if nuevos_estimados >= 10:
+            print("[*] Se alcanzó la meta de 10 leads nuevos con fuentes gratuitas. Se omite Google Maps.")
+            ejecutar_maps = False
+        elif esta_saturado(giro, ciudad, organizacion_id):
+            print("[*] [SATURACIÓN] La combinación está saturada en Google Maps. Se omite Google Maps.")
+            ejecutar_maps = False
+            
+        if ejecutar_maps:
+            # --- FASE 3: GOOGLE MAPS ---
+            print("\n[*] [FASE 3] Iniciando búsqueda en Google Maps...")
+            try:
+                leads_maps = motor_google_places(giro, ciudad)
+                todos_los_leads.extend(leads_maps)
+            except Exception as e:
+                print(f"[-] Fallo en Módulo Google Maps: {e}")
+                traceback.print_exc()
 
         # --- PROCESAMIENTO E INYECCIÓN ---
         if todos_los_leads:

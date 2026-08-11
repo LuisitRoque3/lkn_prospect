@@ -277,37 +277,83 @@ def escanear_sitio_web_oficial(url):
 def persistir_leads(leads):
     if not leads: return
     
-    # Normalizar teléfonos de inmediato para evitar duplicados por formato (espacios, guiones, etc.)
+    # Normalizar teléfonos de inmediato y enrutar tipo 800 a fijo
     for l in leads:
-        if l.get('telefono_whatsapp'):
-            digits = "".join(filter(str.isdigit, l['telefono_whatsapp']))
-            if digits.startswith('521'):
-                l['telefono_whatsapp'] = digits[:13]
-            elif digits.startswith('52'):
-                l['telefono_whatsapp'] = digits[:12]
+        l['telefono_fijo_oficina'] = None
+        tel = l.get('telefono_whatsapp')
+        if tel:
+            digits = "".join(filter(str.isdigit, tel))
+            if digits.startswith('01800') and len(digits) >= 12:
+                digits = digits[2:]
+            
+            if digits.startswith('800') or digits.startswith('1800'):
+                l['telefono_fijo_oficina'] = digits
+                l['telefono_whatsapp'] = None
             else:
-                l['telefono_whatsapp'] = digits[:10]
+                if digits.startswith('521'):
+                    l['telefono_whatsapp'] = digits[:13]
+                elif digits.startswith('52'):
+                    l['telefono_whatsapp'] = digits[:12]
+                else:
+                    l['telefono_whatsapp'] = digits[:10]
 
     # Deduplicar en memoria tras la normalización
     leads_dict = {}
     for l in leads:
-        tel = l.get('telefono_whatsapp')
+        tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
         if not tel:
             continue
         if tel in leads_dict:
-            # Si el nuevo lead tiene mejor información de correo, lo preferimos
             if (l.get('correo_corporativo') and l['correo_corporativo'] != 'N/A') and (not leads_dict[tel].get('correo_corporativo') or leads_dict[tel]['correo_corporativo'] == 'N/A'):
                 leads_dict[tel] = l
         else:
             leads_dict[tel] = l
     leads = list(leads_dict.values())
     
-    # --- ENRIQUECIMIENTO CON MEXICOPYMES Y SITIOS WEB OFICIALES ---
-    print(f"\n[*] Nutriendo {len(leads)} leads...")
-    for idx, l in enumerate(leads):
-        # A. Enriquecer desde MexicoPymes si falta correo o sitio web
+    # --- FILTRADO TEMPRANO PARA EVITAR ENRIQUECIMIENTO REDUNDANTE ---
+    print(f"\n[*] Identificando leads existentes en base de datos...")
+    existentes = set()
+    
+    telefonos_busqueda = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')]
+    fijos_busqueda = [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
+    todos_telefonos = telefonos_busqueda + fijos_busqueda
+    org_id = leads[0].get('organizacion_id') if leads else None
+    
+    if todos_telefonos:
+        try:
+            temp_conn = mysql.connector.connect(**DB_CONFIG)
+            temp_cur = temp_conn.cursor()
+            format_strings = ','.join(['%s'] * len(todos_telefonos))
+            if org_id:
+                query_check = f"""SELECT telefono_whatsapp, telefono_fijo_oficina 
+                               FROM prospectos_scrapping 
+                               WHERE (telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})) AND organizacion_id = %s"""
+                params = tuple(todos_telefonos) + tuple(todos_telefonos) + (org_id,)
+            else:
+                query_check = f"""SELECT telefono_whatsapp, telefono_fijo_oficina 
+                               FROM prospectos_scrapping 
+                               WHERE (telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})) AND organizacion_id IS NULL"""
+                params = tuple(todos_telefonos) + tuple(todos_telefonos)
+            
+            temp_cur.execute(query_check, params)
+            for row in temp_cur.fetchall():
+                if row[0]: existentes.add(row[0])
+                if row[1]: existentes.add(row[1])
+            temp_cur.close()
+            temp_conn.close()
+        except Exception as e:
+            print(f"[-] Error al pre-calcular existentes: {e}")
+
+    # --- ENRIQUECIMIENTO (SOLO PARA LEADS NUEVOS) ---
+    leads_a_enriquecer = [
+        l for l in leads 
+        if (l.get('telefono_whatsapp') not in existentes) and (l.get('telefono_fijo_oficina') not in existentes)
+    ]
+    print(f"\n[*] Nutriendo {len(leads_a_enriquecer)} leads nuevos (omitiendo {len(leads) - len(leads_a_enriquecer)} ya existentes)...")
+    
+    for idx, l in enumerate(leads_a_enriquecer):
         if not l.get('correo_corporativo') or l.get('correo_corporativo') == 'N/A' or not l.get('url_origen') or l.get('url_origen') == 'N/A':
-            print(f" - [{idx+1}/{len(leads)}] Buscando en MexicoPymes para '{l['empresa']}'...")
+            print(f" - [{idx+1}/{len(leads_a_enriquecer)}] Buscando en MexicoPymes para '{l['empresa']}'...")
             extra_info = enriquecer_con_mexicopymes(l['empresa'], l['ubicacion_local'])
             if extra_info:
                 if extra_info.get('correo') and (not l.get('correo_corporativo') or l.get('correo_corporativo') == 'N/A'):
@@ -318,12 +364,12 @@ def persistir_leads(leads):
                     print(f"   [+] Sitio web oficial encontrado (MexicoPymes): {extra_info['web']}")
             time.sleep(0.4)
             
-        # B. Scraping directo del sitio web oficial si está disponible
         web_url = l.get('url_origen')
         if web_url and web_url != 'N/A':
             print(f"   [*] Escaneando sitio web oficial: {web_url}...")
             site_info = escanear_sitio_web_oficial(web_url)
             if site_info:
+                # Si escanea un celular, lo prioriza en WhatsApp
                 if site_info.get('whatsapp'):
                     l['telefono_whatsapp'] = site_info['whatsapp']
                     print(f"   [+] WhatsApp directo detectado en su web: {site_info['whatsapp']}")
@@ -331,53 +377,81 @@ def persistir_leads(leads):
                     l['correo_corporativo'] = site_info['correo']
                     print(f"   [+] Correo corporativo detectado en su web: {site_info['correo']}")
             
-    # Calcular cuántos son realmente nuevos antes de insertar
-    nuevos_count = 0
+    # Calcular conteo final de nuevos
     total_encontrados = len(leads)
-    telefonos = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')]
-    if telefonos:
-        try:
-            temp_conn = mysql.connector.connect(**DB_CONFIG)
-            temp_cur = temp_conn.cursor()
-            format_strings = ','.join(['%s'] * len(telefonos))
-            temp_cur.execute(f"SELECT telefono_whatsapp FROM prospectos_scrapping WHERE telefono_whatsapp IN ({format_strings})", tuple(telefonos))
-            existentes = {r[0] for r in temp_cur.fetchall()}
-            nuevos_count = len([t for t in telefonos if t not in existentes])
-            temp_cur.close()
-            temp_conn.close()
-        except Exception as e:
-            print(f"[-] Error al pre-calcular nuevos: {e}")
-            nuevos_count = total_encontrados
+    nuevos_count = len(leads_a_enriquecer)
+
+    if not leads:
+        return total_encontrados, nuevos_count
 
     try:
         conexion = mysql.connector.connect(**DB_CONFIG)
         cursor = conexion.cursor()
-        query = """INSERT INTO prospectos_scrapping 
-                   (empresa, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, 
+        
+        # 1. Insertar/Actualizar en prospectos_master
+        query_master = """INSERT INTO prospectos_master 
+                   (empresa, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
                     tamano_estimado, ubicacion_local, url_origen, fuente_descubrimiento, 
-                    vacantes_activas, puestos_buscados, tamano_empresa, origen_detalles, user_id, organizacion_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    vacantes_activas, puestos_buscados, tamano_empresa, origen_detalles, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                    ON DUPLICATE KEY UPDATE
                      empresa = IF(VALUES(empresa) != 'N/A' AND VALUES(empresa) != '', VALUES(empresa), empresa),
+                     giro_negocio = IF(VALUES(giro_negocio) != 'N/A' AND VALUES(giro_negocio) != '', VALUES(giro_negocio), giro_negocio),
                      director_nombre = IF(VALUES(director_nombre) != 'Dueño / Encargado' AND VALUES(director_nombre) != '', VALUES(director_nombre), director_nombre),
                      correo_corporativo = IF(VALUES(correo_corporativo) != 'N/A' AND VALUES(correo_corporativo) != '', VALUES(correo_corporativo), correo_corporativo),
+                     telefono_fijo_oficina = IF(VALUES(telefono_fijo_oficina) != 'N/A' AND VALUES(telefono_fijo_oficina) != '', VALUES(telefono_fijo_oficina), telefono_fijo_oficina),
                      url_origen = IF(VALUES(url_origen) != 'N/A' AND VALUES(url_origen) != '', VALUES(url_origen), url_origen),
                      vacantes_activas = GREATEST(vacantes_activas, VALUES(vacantes_activas)),
                      puestos_buscados = IF(VALUES(puestos_buscados) != 'N/A' AND VALUES(puestos_buscados) != '', VALUES(puestos_buscados), puestos_buscados),
-                     actualizado_at = NOW()"""
+                     updated_at = NOW()"""
         
-        valores = [
+        valores_master = [
             (
                 l['empresa'], l['giro_negocio'], l['director_nombre'], l['correo_corporativo'], 
-                l['telefono_whatsapp'], l['tamano_estimado'], l['ubicacion_local'], l['url_origen'],
-                l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'], 
-                l['tamano_empresa'], l['origen_detalles'], l.get('user_id'), l.get('organizacion_id')
+                l['telefono_whatsapp'], l['telefono_fijo_oficina'], l['tamano_estimado'], l['ubicacion_local'], 
+                l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'], 
+                l['tamano_empresa'], l['origen_detalles']
             ) 
             for l in leads
         ]
-        cursor.executemany(query, valores)
+        cursor.executemany(query_master, valores_master)
         conexion.commit()
-        print(f"[BD] [+] ¡Registros inyectados al CRM de manera exitosa!: {cursor.rowcount}")
+
+        # 2. Recuperar IDs del master para asociarlos
+        todos_tels = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')] + [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
+        format_strings = ','.join(['%s'] * len(todos_tels))
+        cursor.execute(f"SELECT id, telefono_whatsapp, telefono_fijo_oficina FROM prospectos_master WHERE telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})", tuple(todos_tels) + tuple(todos_tels))
+        
+        phone_to_id = {}
+        for row in cursor.fetchall():
+            m_id, wat, fij = row
+            if wat: phone_to_id[wat] = m_id
+            if fij: phone_to_id[fij] = m_id
+
+        # 3. Insertar/Actualizar en prospecto_organizacion
+        query_rel = """INSERT INTO prospecto_organizacion 
+                       (prospecto_id, organizacion_id, user_id, estado_contacto, priority, created_at, updated_at)
+                       VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
+                       ON DUPLICATE KEY UPDATE
+                         updated_at = NOW()"""
+        
+        valores_rel = []
+        for l in leads:
+            p_id = phone_to_id.get(l['telefono_whatsapp']) or phone_to_id.get(l['telefono_fijo_oficina'])
+            if p_id:
+                valores_rel.append((
+                    p_id,
+                    l.get('organizacion_id'),
+                    l.get('user_id'),
+                    'Nuevo',
+                    'charlie'
+                ))
+
+        if valores_rel:
+            cursor.executemany(query_rel, valores_rel)
+            conexion.commit()
+
+        print(f"[BD] [+] ¡Registros inyectados al CRM de manera exitosa!")
     except Error as e:
         print(f"[BD] [-] Error MySQL: {e}")
     finally:

@@ -287,7 +287,12 @@
                                 @endif
                                 @if($prospecto->telefono_whatsapp)
                                     <span class="inline-flex mt-1 ml-1 items-center gap-1 bg-green-50 px-2 py-0.5 rounded text-[10px] font-mono text-green-700">
-                                        📞 {{ $prospecto->telefono_whatsapp }}
+                                        📱 {{ $prospecto->telefono_whatsapp }}
+                                    </span>
+                                @endif
+                                @if($prospecto->telefono_fijo_oficina)
+                                    <span class="inline-flex mt-1 ml-1 items-center gap-1 bg-blue-50 px-2 py-0.5 rounded text-[10px] font-mono text-blue-700">
+                                        🏢 {{ $prospecto->telefono_fijo_oficina }}
                                     </span>
                                 @endif
                             </div>
@@ -306,19 +311,19 @@
                             <div class="w-px h-6 bg-[#3d2b1f]/10 shrink-0"></div>
 
                             <!-- Botón Llamar -->
-                            @if($prospecto->telefono_whatsapp)
-                                <a href="tel:{{ preg_replace('/[^0-9+]/', '', $prospecto->telefono_whatsapp) }}" 
-                                   onclick="window.hapticPulse('light')"
-                                   class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 hover:bg-[#3d2b1f]/5 text-gray-700 rounded-xl transition-all active:scale-95 group/call">
-                                    <span class="text-sm group-hover/call:scale-110 transition-transform">📞</span>
-                                    <span class="text-[8px] font-black uppercase tracking-wider text-[#3d2b1f]/75 mt-0.5">Llamar</span>
-                                </a>
-                            @else
-                                <div class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 text-gray-300 rounded-xl cursor-not-allowed">
-                                    <span class="text-sm opacity-40">📞</span>
-                                    <span class="text-[8px] font-black uppercase tracking-wider text-[#3d2b1f]/40 mt-0.5">Sin Tel.</span>
-                                </div>
-                            @endif
+                             @if($prospecto->telefono_fijo_oficina || $prospecto->telefono_whatsapp)
+                                 <a href="tel:{{ preg_replace('/[^0-9+]/', '', $prospecto->telefono_fijo_oficina ?: $prospecto->telefono_whatsapp) }}" 
+                                    onclick="window.hapticPulse('light')"
+                                    class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 hover:bg-[#3d2b1f]/5 text-gray-700 rounded-xl transition-all active:scale-95 group/call">
+                                     <span class="text-sm group-hover/call:scale-110 transition-transform">📞</span>
+                                     <span class="text-[8px] font-black uppercase tracking-wider text-[#3d2b1f]/75 mt-0.5">Llamar</span>
+                                 </a>
+                             @else
+                                 <div class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 px-1 text-gray-300 rounded-xl cursor-not-allowed">
+                                     <span class="text-sm opacity-40">📞</span>
+                                     <span class="text-[8px] font-black uppercase tracking-wider text-[#3d2b1f]/40 mt-0.5">Sin Tel.</span>
+                                 </div>
+                             @endif
 
                             <div class="w-px h-6 bg-[#3d2b1f]/10 shrink-0"></div>
 
@@ -438,7 +443,12 @@
                                     @endif
                                     @if($prospecto->telefono_whatsapp)
                                         <span class="inline-flex items-center gap-1 bg-green-50 border border-green-100 px-2 py-0.5 rounded text-[9px] font-mono text-green-700">
-                                            📞 {{ $prospecto->telefono_whatsapp }}
+                                            📱 {{ $prospecto->telefono_whatsapp }}
+                                        </span>
+                                    @endif
+                                    @if($prospecto->telefono_fijo_oficina)
+                                        <span class="inline-flex items-center gap-1 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded text-[9px] font-mono text-blue-700">
+                                            🏢 {{ $prospecto->telefono_fijo_oficina }}
                                         </span>
                                     @endif
                                 </div>
@@ -460,8 +470,8 @@
                                     </button>
 
                                     <!-- Call Button -->
-                                    @if($prospecto->telefono_whatsapp)
-                                        <a href="tel:{{ preg_replace('/[^0-9+]/', '', $prospecto->telefono_whatsapp) }}" 
+                                    @if($prospecto->telefono_fijo_oficina || $prospecto->telefono_whatsapp)
+                                        <a href="tel:{{ preg_replace('/[^0-9+]/', '', $prospecto->telefono_fijo_oficina ?: $prospecto->telefono_whatsapp) }}" 
                                            title="Llamar Prospecto"
                                            class="inline-flex items-center justify-center w-8 h-8 bg-gray-50 hover:bg-gray-200 border border-gray-200 text-gray-700 rounded-lg transition-all shadow-sm transform hover:scale-110">
                                             📞
@@ -580,13 +590,18 @@
                         </div>
 
                         <!-- Contacto Directo -->
-                        <div class="grid grid-cols-2 gap-4">
-                            <div class="space-y-1 col-span-2 sm:col-span-1">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div class="space-y-1">
                                 <label class="block font-black uppercase text-[#3d2b1f]/70 text-[9px] tracking-wider">Teléfono / WhatsApp</label>
                                 <input type="text" wire:model="telefono_whatsapp" placeholder="Ej: +521234567890" class="w-full px-4 py-3 bg-[#fdfaf6] border border-[#3d2b1f]/10 rounded-xl text-xs font-bold text-[#3d2b1f] shadow-inner focus:outline-none focus:ring-2 focus:ring-[#a3583d]/20 focus:border-[#a3583d] transition-all">
                                 @error('telefono_whatsapp') <span class="text-red-500 font-bold text-[10px]">{{ $message }}</span> @enderror
                             </div>
-                            <div class="space-y-1 col-span-2 sm:col-span-1">
+                            <div class="space-y-1">
+                                <label class="block font-black uppercase text-[#3d2b1f]/70 text-[9px] tracking-wider">Teléfono Fijo / Oficina</label>
+                                <input type="text" wire:model="telefono_fijo_oficina" placeholder="Ej: 8001234567" class="w-full px-4 py-3 bg-[#fdfaf6] border border-[#3d2b1f]/10 rounded-xl text-xs font-bold text-[#3d2b1f] shadow-inner focus:outline-none focus:ring-2 focus:ring-[#a3583d]/20 focus:border-[#a3583d] transition-all">
+                                @error('telefono_fijo_oficina') <span class="text-red-500 font-bold text-[10px]">{{ $message }}</span> @enderror
+                            </div>
+                            <div class="space-y-1">
                                 <label class="block font-black uppercase text-[#3d2b1f]/70 text-[9px] tracking-wider">Correo Corporativo</label>
                                 <input type="email" wire:model="correo_corporativo" class="w-full px-4 py-3 bg-[#fdfaf6] border border-[#3d2b1f]/10 rounded-xl text-xs font-bold text-[#3d2b1f] shadow-inner focus:outline-none focus:ring-2 focus:ring-[#a3583d]/20 focus:border-[#a3583d] transition-all">
                                 @error('correo_corporativo') <span class="text-red-500 font-bold text-[10px]">{{ $message }}</span> @enderror
