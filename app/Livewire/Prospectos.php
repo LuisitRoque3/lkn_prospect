@@ -430,7 +430,11 @@ class Prospectos extends Component
         if ($this->search) {
             $term = trim($this->search);
             if (strlen($term) >= 3) {
-                $query->whereRaw("MATCH(empresa, director_nombre) AGAINST(? IN BOOLEAN MODE)", [$term . '*']);
+                $query->whereIn('prospecto_id', function($q) use ($term) {
+                    $q->select('id')
+                      ->from('prospectos_master')
+                      ->whereRaw("MATCH(empresa, director_nombre) AGAINST(? IN BOOLEAN MODE)", [$term . '*']);
+                });
             } else {
                 $query->where(function($q) use ($term) {
                     $q->where('empresa', 'like', '%' . $term . '%')
