@@ -3,23 +3,19 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class Prospecto extends Model
 {
-    protected $table = 'prospecto_organizacion';
+    protected $table = 'prospectos_scrapping';
     protected $guarded = [];
 
-    const CREATED_AT = 'created_at';
-    const UPDATED_AT = 'updated_at';
+    const CREATED_AT = 'creado_at';
+    const UPDATED_AT = 'actualizado_at';
 
     protected $casts = [
         'opened_at' => 'datetime',
     ];
-
-    public function master()
-    {
-        return $this->belongsTo(ProspectoMaster::class, 'prospecto_id');
-    }
 
     public function getCleanPhoneAttribute()
     {
@@ -42,73 +38,106 @@ class Prospecto extends Model
         return "https://wa.me/{$phone}?text={$mensaje}";
     }
 
+    public function master()
+    {
+        return $this->belongsTo(ProspectoMaster::class, 'prospecto_id');
+    }
+
     public function organizacion()
     {
         return $this->belongsTo(Organizacion::class, 'organizacion_id');
     }
 
-    // --- DELEGACIÓN MÁGICA PARA MANTENER COMPATIBILIDAD CON VISTAS/CONTROLADORES ---
-
-    protected static $masterFields = [
-        'empresa', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
-        'tiene_whatsapp', 'fuente_descubrimiento', 'vacantes_activas', 'puestos_buscados', 
-        'tamano_empresa', 'origen_detalles', 'tamano_estimado', 'ubicacion_local', 
-        'url_origen', 'giro_negocio'
-    ];
-
-    public function getAttribute($key)
-    {
-        if (in_array($key, self::$masterFields)) {
-            // Cargar relación si no está cargada
-            if (!$this->relationLoaded('master')) {
-                $this->load('master');
-            }
-            return $this->master ? $this->master->getAttribute($key) : null;
-        }
-        return parent::getAttribute($key);
-    }
-
-    public function setAttribute($key, $value)
-    {
-        if (in_array($key, self::$masterFields)) {
-            if (!$this->relationLoaded('master') || !$this->master) {
-                $this->setRelation('master', $this->prospecto_id ? ProspectoMaster::find($this->prospecto_id) : new ProspectoMaster());
-            }
-            if (!$this->master) {
-                $this->setRelation('master', new ProspectoMaster());
-            }
-            $this->master->setAttribute($key, $value);
-            return $this;
-        }
-        return parent::setAttribute($key, $value);
-    }
+    // --- REESCRITURA DE GUARDADO PARA LA VISTA COMPUESTA (SELECT DE LECTURA) ---
 
     public function save(array $options = [])
     {
-        if (!$this->prospecto_id && (!$this->relationLoaded('master') || !$this->master)) {
-            $this->setRelation('master', new ProspectoMaster());
+        // Campos que pertenecen a la tabla maestra (prospectos_master)
+        $masterFields = [
+            'empresa', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
+            'tiene_whatsapp', 'fuente_descubrimiento', 'vacantes_activas', 'puestos_buscados', 
+            'tamano_empresa', 'origen_detalles', 'tamano_estimado', 'ubicacion_local', 
+            'url_origen', 'giro_negocio'
+        ];
+
+        $attributes = $this->getAttributes();
+
+        // Extraer datos para la tabla maestra
+        $masterData = array_intersect_key($attributes, array_flip($masterFields));
+        
+        // Extraer datos para la relación pivote
+        $pivotData = array_diff_key($attributes, array_flip($masterFields));
+        unset($pivotData['id']); // El ID de la relación es auto-incremental
+
+        // Mapear campos de timestamps si existen
+        if (isset($pivotData['creado_at'])) {
+            $pivotData['created_at'] = $pivotData['creado_at'];
+            unset($pivotData['creado_at']);
+        }
+        if (isset($pivotData['actualizado_at'])) {
+            $pivotData['updated_at'] = $pivotData['actualizado_at'];
+            unset($pivotData['actualizado_at']);
         }
 
-        if ($this->master && $this->master->isDirty()) {
-            $phone = $this->master->telefono_whatsapp;
-            if ($phone) {
-                $existingMaster = ProspectoMaster::where('telefono_whatsapp', $phone)->first();
-                if ($existingMaster) {
-                    $existingMaster->fill(array_filter($this->master->toArray(), function($val) {
-                        return $val !== null;
-                    }));
-                    $existingMaster->save();
-                    $this->prospecto_id = $existingMaster->id;
-                    $this->setRelation('master', $existingMaster);
-                } else {
-                    $this->master->save();
-                    $this->prospecto_id = $this->master->id;
+        DB::transaction(function () use ($masterData, &$pivotData) {
+            $phone = $masterData['telefono_whatsapp'] ?? null;
+            $masterId = $this->prospecto_id ?? null;
+
+            if (!$masterId && $phone) {
+                // Intentar buscar si ya existe por teléfono para evitar duplicar en maestra
+                $master = DB::table('prospectos_master')->where('telefono_whatsapp', $phone)->first();
+                if ($master) {
+                    $masterId = $master->id;
+                }
+            }
+
+            if ($masterId) {
+                // Actualizar master existente
+                if (!empty($masterData)) {
+                    DB::table('prospectos_master')->where('id', $masterId)->update(array_merge($masterData, ['updated_at' => now()]));
                 }
             } else {
-                $this->master->save();
-                $this->prospecto_id = $this->master->id;
+                // Insertar nuevo master
+                $masterId = DB::table('prospectos_master')->insertGetId(array_merge($masterData, [
+                    'created_at' => now(),
+                    'updated_at' => now()
+                ]));
             }
-        }
-        return parent::save($options);
+
+            $pivotData['prospecto_id'] = $masterId;
+
+            // Insertar o actualizar la relación pivote
+            if ($this->exists) {
+                DB::table('prospecto_organizacion')->where('id', $this->id)->update(array_merge($pivotData, ['updated_at' => now()]));
+            } else {
+                // Intentar buscar si ya existe una relación de esta organización para evitar duplicado
+                $orgId = $pivotData['organizacion_id'] ?? null;
+                $existingRelation = null;
+                
+                if ($orgId) {
+                    $existingRelation = DB::table('prospecto_organizacion')
+                        ->where('prospecto_id', $masterId)
+                        ->where('organizacion_id', $orgId)
+                        ->first();
+                }
+
+                if ($existingRelation) {
+                    DB::table('prospecto_organizacion')->where('id', $existingRelation->id)->update(array_merge($pivotData, ['updated_at' => now()]));
+                    $this->setAttribute('id', $existingRelation->id);
+                } else {
+                    $pivotId = DB::table('prospecto_organizacion')->insertGetId(array_merge($pivotData, [
+                        'created_at' => now(),
+                        'updated_at' => now()
+                    ]));
+                    $this->setAttribute('id', $pivotId);
+                }
+            }
+        });
+
+        // Marcar el estado del modelo para Eloquent
+        $this->exists = true;
+        $this->syncOriginal();
+        
+        return true;
     }
 }
