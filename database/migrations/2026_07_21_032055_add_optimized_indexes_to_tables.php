@@ -30,7 +30,9 @@ return new class extends Migration
             }
 
             // Índice FULLTEXT para búsquedas de texto optimizadas
-            $table->fullText(['empresa', 'director_nombre'], 'prospectos_search_fulltext');
+            if (in_array(\Illuminate\Support\Facades\DB::getDriverName(), ['mysql', 'mariadb'])) {
+                $table->fullText(['empresa', 'director_nombre'], 'prospectos_search_fulltext');
+            }
         });
 
         Schema::table('configuraciones_extraccion', function (Blueprint $table) {

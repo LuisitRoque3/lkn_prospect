@@ -12,11 +12,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('configuraciones_extraccion', function (Blueprint $table) {
-            // Usamos DB::statement para asegurar compatibilidad directa sin dependencias de doctrine/dbal
-            DB::statement('ALTER TABLE configuraciones_extraccion MODIFY giro TEXT');
-            DB::statement('ALTER TABLE configuraciones_extraccion MODIFY ciudad TEXT');
-        });
+        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'])) {
+            Schema::table('configuraciones_extraccion', function (Blueprint $table) {
+                // Usamos DB::statement para asegurar compatibilidad directa sin dependencias de doctrine/dbal
+                DB::statement('ALTER TABLE configuraciones_extraccion MODIFY giro TEXT');
+                DB::statement('ALTER TABLE configuraciones_extraccion MODIFY ciudad TEXT');
+            });
+        }
     }
 
     /**
@@ -24,9 +26,11 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('configuraciones_extraccion', function (Blueprint $table) {
-            DB::statement('ALTER TABLE configuraciones_extraccion MODIFY giro VARCHAR(255)');
-            DB::statement('ALTER TABLE configuraciones_extraccion MODIFY ciudad VARCHAR(255)');
-        });
+        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'])) {
+            Schema::table('configuraciones_extraccion', function (Blueprint $table) {
+                DB::statement('ALTER TABLE configuraciones_extraccion MODIFY giro VARCHAR(255)');
+                DB::statement('ALTER TABLE configuraciones_extraccion MODIFY ciudad VARCHAR(255)');
+            });
+        }
     }
 };

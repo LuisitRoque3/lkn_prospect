@@ -11,10 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('prospectos_master', function (Blueprint $table) {
-            // Añadir índice FULLTEXT para búsquedas de texto optimizadas en la tabla maestra
-            $table->fullText(['empresa', 'director_nombre'], 'master_search_fulltext');
-        });
+        if (in_array(\Illuminate\Support\Facades\DB::getDriverName(), ['mysql', 'mariadb'])) {
+            Schema::table('prospectos_master', function (Blueprint $table) {
+                // Añadir índice FULLTEXT para búsquedas de texto optimizadas en la tabla maestra
+                $table->fullText(['empresa', 'director_nombre'], 'master_search_fulltext');
+            });
+        }
     }
 
     /**
@@ -22,8 +24,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('prospectos_master', function (Blueprint $table) {
-            $table->dropFullText('master_search_fulltext');
-        });
+        if (in_array(\Illuminate\Support\Facades\DB::getDriverName(), ['mysql', 'mariadb'])) {
+            Schema::table('prospectos_master', function (Blueprint $table) {
+                $table->dropFullText('master_search_fulltext');
+            });
+        }
     }
 };
