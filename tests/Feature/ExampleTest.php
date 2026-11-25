@@ -2,18 +2,19 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * La ruta raíz redirige al panel principal (/dashboard), que exige autenticación.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_the_application_redirects_root_to_dashboard_and_protects_it(): void
     {
         $response = $this->get('/');
+        $response->assertRedirect(route('dashboard'));
 
-        $response->assertStatus(200);
+        $dashboardResponse = $this->get(route('dashboard'));
+        $dashboardResponse->assertRedirect(route('login'));
     }
 }
