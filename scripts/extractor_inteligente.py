@@ -1,4 +1,7 @@
 import os
+import json
+import datetime
+import hashlib
 import time
 import random
 import requests
@@ -7,13 +10,134 @@ import mysql.connector
 from mysql.connector import Error
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup
-from config import DB_CONFIG, GOOGLE_PLACES_API_KEY, CIUDADES, GIROS
+from config import (
+    DB_CONFIG, GOOGLE_PLACES_API_KEY, CIUDADES, GIROS,
+    MAX_GOOGLE_PLACES_CALLS_DIA, PUESTOS_PUENTE, ROLES_FISICOS_DESCARTE
+)
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+PATRONES_NOMBRE_PUESTO = (
+    'coordinador', 'auxiliar', 'analista', 'ejecutivo', 'asesor',
+    'asistente', 'administrativo', 'gerente', 'jefe de ', 'supervisor',
+    'encargado de ', 'operador de ', 'vendedor', 'controlador de ',
+)
+
+def _normalizar_texto_identidad(valor):
+    if not valor or str(valor).strip().upper() == 'N/A':
+        return ''
+    texto = str(valor).lower().strip()
+    texto = re.sub(r'[^a-z0-9áéíóúüñ]+', ' ', texto)
+    return re.sub(r'\s+', ' ', texto).strip()
+
+def es_nombre_puesto_no_verificado(empresa):
+    """
+    Detecta nombres que corresponden a un puesto de trabajo (no a una razón social)
+    para marcarlos como identidad no verificada y evitar falsas colisiones.
+    """
+    emp_norm = _normalizar_texto_identidad(empresa)
+    if not emp_norm:
+        return True
+    puestos_conocidos = {_normalizar_texto_identidad(p) for p in PUESTOS_PUENTE + ROLES_FISICOS_DESCARTE}
+    if emp_norm in puestos_conocidos:
+        return True
+    # Si inicia con un título de cargo o rol físico y no contiene sufijos societarios
+    if any(suf in emp_norm for suf in (' s a ', ' sa de cv', ' s de rl', ' sc ', ' grupo ', ' transportes ', ' industrial ')):
+        return False
+    roles_norm = [_normalizar_texto_identidad(r) for r in ROLES_FISICOS_DESCARTE]
+    return any(emp_norm.startswith(pref) for pref in PATRONES_NOMBRE_PUESTO) or any(
+        emp_norm == r or emp_norm.startswith(r + ' ') for r in roles_norm if r
+    )
+
+def generar_identidad_empresa(empresa, ubicacion='', dominio=''):
+    """
+    Genera un hash SHA-256 determinista para identificar empresas incluso sin
+    teléfono o ante cambio de teléfono:
+    - Retorna None si el nombre corresponde a un puesto de trabajo (identidad no verificada).
+    - Incluye dominio normalizado si existe; si también hay ubicación distinta o no hay dominio,
+      combina nombre + dominio + ubicación normalizada según corresponda.
+    """
+    if es_nombre_puesto_no_verificado(empresa):
+        return None
+
+    emp_norm = _normalizar_texto_identidad(empresa)
+    dom_norm = ''
+    if dominio and str(dominio).strip().upper() != 'N/A':
+        dom_str = str(dominio).strip().lower()
+        parsed = urlparse(dom_str if dom_str.startswith('http') else f'https://{dom_str}')
+        dom_norm = (parsed.netloc or dom_str).replace('www.', '').strip('/')
+    loc_norm = _normalizar_texto_identidad(ubicacion)
+
+    if dom_norm:
+        clave = f"{emp_norm}|{dom_norm}"
+    else:
+        clave = f"{emp_norm}|{loc_norm}"
+    return hashlib.sha256(clave.encode('utf-8')).hexdigest()
+
+def _ruta_cuota_places():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    storage_dir = os.path.join(base_dir, 'storage', 'app')
+    os.makedirs(storage_dir, exist_ok=True)
+    return os.path.join(storage_dir, 'google_places_quota.json')
+
+def _verificar_y_consumir_cuota_places():
+    """
+    Controla el tope diario duro de llamadas a Google Places API con bloqueo
+    exclusivo para concurrencia y política fail-closed ante errores de E/S o
+    corrupción del contador.
+    """
+    hoy = datetime.date.today().isoformat()
+    ruta = _ruta_cuota_places()
+    lock_ruta = f"{ruta}.lock"
+
+    try:
+        with open(lock_ruta, 'a+', encoding='utf-8') as lock_file:
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                data = {"fecha": hoy, "llamadas": 0}
+                if os.path.exists(ruta):
+                    with open(ruta, 'r', encoding='utf-8') as f:
+                        loaded = json.load(f)
+                    if not isinstance(loaded, dict) or not isinstance(loaded.get("llamadas", 0), int):
+                        print(f"[CUOTA GOOGLE] Contador corrupto en {ruta}. Bloqueando llamada (fail-closed).")
+                        return False
+                    if loaded.get("fecha") == hoy:
+                        data = loaded
+
+                if data["llamadas"] >= MAX_GOOGLE_PLACES_CALLS_DIA:
+                    print(f"[CUOTA GOOGLE] Tope diario alcanzado ({data['llamadas']}/{MAX_GOOGLE_PLACES_CALLS_DIA}). Se omite llamada de pago.")
+                    return False
+
+                data["llamadas"] += 1
+                tmp_ruta = f"{ruta}.tmp.{os.getpid()}"
+                with open(tmp_ruta, 'w', encoding='utf-8') as f:
+                    json.dump(data, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_ruta, ruta)
+
+                print(f"[CUOTA GOOGLE] Llamada {data['llamadas']}/{MAX_GOOGLE_PLACES_CALLS_DIA} del día.")
+                return True
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    except Exception as e:
+        print(f"[CUOTA GOOGLE] Error al leer/actualizar cuota ({e}). Se bloquea llamada de pago (fail-closed).")
+        return False
 
 def obtener_datos_places(query, max_results=20, page_token=None):
     """
-    Realiza una búsqueda de lugares en Google Places utilizando únicamente la Nueva API.
+    Realiza una búsqueda de lugares en Google Places utilizando únicamente la Nueva API,
+    respetando el tope diario de llamadas.
     Retorna (resultados_formateados, next_page_token)
     """
+    if not _verificar_y_consumir_cuota_places():
+        return [], None
+
     url_new = "https://places.googleapis.com/v1/places:searchText"
     headers_new = {
         "Content-Type": "application/json",
@@ -83,24 +207,24 @@ def motor_google_places(giro, ubicacion):
                 web = r.get('website')
                 direccion = r.get('formatted_address', ubicacion)
                 
-                if telefono: # Filtro crítico: Solo con número
-                    dominio = urlparse(web).netloc.replace('www.', '') if web else 'N/A'
-                    
-                    empresas_google.append({
-                        'empresa': nombre,
-                        'giro_negocio': giro,
-                        'director_nombre': 'Dueño / Encargado',
-                        'correo_corporativo': 'N/A',
-                        'telefono_whatsapp': telefono,
-                        'tamano_estimado': 'Google Maps',
-                        'ubicacion_local': direccion,
-                        'url_origen': dominio,
-                        'fuente_descubrimiento': 'maps',
-                        'vacantes_activas': 0,
-                        'puestos_buscados': 'N/A',
-                        'tamano_empresa': 'N/A',
-                        'origen_detalles': 'Google Maps Search'
-                    })
+                # SI PASÓ POR GOOGLE, LO GUARDAMOS SÍ O SÍ para no desperdiciar el costo de la API
+                dominio = urlparse(web).netloc.replace('www.', '') if web else 'N/A'
+                
+                empresas_google.append({
+                    'empresa': nombre,
+                    'giro_negocio': giro,
+                    'director_nombre': 'Dueño / Encargado',
+                    'correo_corporativo': 'N/A',
+                    'telefono_whatsapp': telefono,
+                    'tamano_estimado': 'Google Maps',
+                    'ubicacion_local': direccion,
+                    'url_origen': dominio,
+                    'fuente_descubrimiento': 'maps',
+                    'vacantes_activas': 0,
+                    'puestos_buscados': 'N/A',
+                    'tamano_empresa': 'N/A',
+                    'origen_detalles': 'Google Maps Search'
+                })
             
             paginas_leidas += 1
             if not pagetoken:
@@ -271,6 +395,39 @@ def escanear_sitio_web_oficial(url):
         
     return {}
 
+def enriquecer_gratis_primero(nombre_empresa, ubicacion, telefono_actual=None, correo_actual=None, web_actual=None):
+    """
+    Intenta obtener teléfono, correo y web usando únicamente fuentes gratuitas
+    (MexicoPymes y scraping del sitio web oficial) antes de recurrir a Google Places.
+    """
+    tel = telefono_actual
+    correo = correo_actual if correo_actual and correo_actual != 'N/A' else None
+    web = web_actual if web_actual and web_actual != 'N/A' else None
+
+    if not tel or not web or not correo:
+        extra = enriquecer_con_mexicopymes(nombre_empresa, ubicacion)
+        if extra:
+            if not tel and extra.get('telefono'):
+                tel = extra['telefono']
+            if not correo and extra.get('correo'):
+                correo = extra['correo']
+            if not web and extra.get('web'):
+                web = extra['web']
+
+    if web and (not tel or not correo):
+        site_info = escanear_sitio_web_oficial(web)
+        if site_info:
+            if site_info.get('whatsapp'):
+                tel = site_info['whatsapp']
+            if not correo and site_info.get('correo'):
+                correo = site_info['correo']
+
+    return {
+        "telefono": tel,
+        "correo": correo or 'N/A',
+        "web": web or 'N/A'
+    }
+
 # ==========================================
 # BASE DE DATOS
 # ==========================================
@@ -297,17 +454,26 @@ def persistir_leads(leads):
                 else:
                     l['telefono_whatsapp'] = digits[:10]
 
-    # Deduplicar en memoria tras la normalización
+    # Deduplicar en memoria tras la normalización (usar teléfono o identidad empresarial verificable)
     leads_dict = {}
-    for l in leads:
+    for idx, l in enumerate(leads):
+        l['identidad_empresa_hash'] = generar_identidad_empresa(
+            l.get('empresa', ''),
+            l.get('ubicacion_local', ''),
+            l.get('url_origen', '')
+        )
         tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
-        if not tel:
-            continue
-        if tel in leads_dict:
-            if (l.get('correo_corporativo') and l['correo_corporativo'] != 'N/A') and (not leads_dict[tel].get('correo_corporativo') or leads_dict[tel]['correo_corporativo'] == 'N/A'):
-                leads_dict[tel] = l
+        if tel:
+            key = tel
+        elif l['identidad_empresa_hash']:
+            key = f"id_{l['identidad_empresa_hash']}"
         else:
-            leads_dict[tel] = l
+            key = f"unverified_{idx}"
+        if key in leads_dict:
+            if (l.get('correo_corporativo') and l['correo_corporativo'] != 'N/A') and (not leads_dict[key].get('correo_corporativo') or leads_dict[key]['correo_corporativo'] == 'N/A'):
+                leads_dict[key] = l
+        else:
+            leads_dict[key] = l
     leads = list(leads_dict.values())
     
     # --- FILTRADO TEMPRANO PARA EVITAR ENRIQUECIMIENTO REDUNDANTE ---
@@ -317,8 +483,10 @@ def persistir_leads(leads):
     telefonos_busqueda = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')]
     fijos_busqueda = [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
     todos_telefonos = telefonos_busqueda + fijos_busqueda
+    empresas_sin_tel = [l['empresa'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina')]
     org_id = leads[0].get('organizacion_id') if leads else None
     
+    # Verificar por teléfono
     if todos_telefonos:
         try:
             temp_conn = mysql.connector.connect(**DB_CONFIG)
@@ -342,12 +510,37 @@ def persistir_leads(leads):
             temp_cur.close()
             temp_conn.close()
         except Exception as e:
-            print(f"[-] Error al pre-calcular existentes: {e}")
+            print(f"[-] Error al pre-calcular existentes por teléfono: {e}")
+
+    # Verificar por nombre para leads sin teléfono
+    if empresas_sin_tel:
+        try:
+            temp_conn = mysql.connector.connect(**DB_CONFIG)
+            temp_cur = temp_conn.cursor()
+            format_strings = ','.join(['%s'] * len(empresas_sin_tel))
+            if org_id:
+                query_check = f"""SELECT LOWER(TRIM(empresa)) FROM prospectos_scrapping 
+                               WHERE empresa IN ({format_strings}) AND organizacion_id = %s"""
+                params = tuple(empresas_sin_tel) + (org_id,)
+            else:
+                query_check = f"""SELECT LOWER(TRIM(empresa)) FROM prospectos_scrapping 
+                               WHERE empresa IN ({format_strings}) AND organizacion_id IS NULL"""
+                params = tuple(empresas_sin_tel)
+            
+            temp_cur.execute(query_check, params)
+            for r in temp_cur.fetchall():
+                existentes.add(f"no_phone_{r[0]}")
+            temp_cur.close()
+            temp_conn.close()
+        except Exception as e:
+            print(f"[-] Error al pre-calcular existentes por nombre: {e}")
 
     # --- ENRIQUECIMIENTO (SOLO PARA LEADS NUEVOS) ---
     leads_a_enriquecer = [
         l for l in leads 
-        if (l.get('telefono_whatsapp') not in existentes) and (l.get('telefono_fijo_oficina') not in existentes)
+        if (l.get('telefono_whatsapp') not in existentes) and 
+           (l.get('telefono_fijo_oficina') not in existentes) and 
+           (f"no_phone_{l['empresa'].lower().strip()}" not in existentes)
     ]
     print(f"\n[*] Nutriendo {len(leads_a_enriquecer)} leads nuevos (omitiendo {len(leads) - len(leads_a_enriquecer)} ya existentes)...")
     
@@ -390,12 +583,13 @@ def persistir_leads(leads):
         
         # 1. Insertar/Actualizar en prospectos_master
         query_master = """INSERT INTO prospectos_master 
-                   (empresa, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
+                   (empresa, identidad_empresa_hash, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
                     tamano_estimado, ubicacion_local, url_origen, fuente_descubrimiento, 
                     vacantes_activas, puestos_buscados, tamano_empresa, origen_detalles, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                    ON DUPLICATE KEY UPDATE
                      empresa = IF(VALUES(empresa) != 'N/A' AND VALUES(empresa) != '', VALUES(empresa), empresa),
+                     identidad_empresa_hash = COALESCE(identidad_empresa_hash, VALUES(identidad_empresa_hash)),
                      giro_negocio = IF(VALUES(giro_negocio) != 'N/A' AND VALUES(giro_negocio) != '', VALUES(giro_negocio), giro_negocio),
                      director_nombre = IF(VALUES(director_nombre) != 'Dueño / Encargado' AND VALUES(director_nombre) != '', VALUES(director_nombre), director_nombre),
                      correo_corporativo = IF(VALUES(correo_corporativo) != 'N/A' AND VALUES(correo_corporativo) != '', VALUES(correo_corporativo), correo_corporativo),
@@ -407,7 +601,7 @@ def persistir_leads(leads):
         
         valores_master = [
             (
-                l['empresa'], l['giro_negocio'], l['director_nombre'], l['correo_corporativo'], 
+                l['empresa'], l.get('identidad_empresa_hash'), l['giro_negocio'], l['director_nombre'], l['correo_corporativo'], 
                 l['telefono_whatsapp'], l['telefono_fijo_oficina'], l['tamano_estimado'], l['ubicacion_local'], 
                 l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'], 
                 l['tamano_empresa'], l['origen_detalles']
@@ -419,14 +613,23 @@ def persistir_leads(leads):
 
         # 2. Recuperar IDs del master para asociarlos
         todos_tels = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')] + [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
-        format_strings = ','.join(['%s'] * len(todos_tels))
-        cursor.execute(f"SELECT id, telefono_whatsapp, telefono_fijo_oficina FROM prospectos_master WHERE telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})", tuple(todos_tels) + tuple(todos_tels))
+        empresas_sin_tel = [l['empresa'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina')]
         
         phone_to_id = {}
-        for row in cursor.fetchall():
-            m_id, wat, fij = row
-            if wat: phone_to_id[wat] = m_id
-            if fij: phone_to_id[fij] = m_id
+        if todos_tels:
+            format_strings = ','.join(['%s'] * len(todos_tels))
+            cursor.execute(f"SELECT id, telefono_whatsapp, telefono_fijo_oficina FROM prospectos_master WHERE telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})", tuple(todos_tels) + tuple(todos_tels))
+            for row in cursor.fetchall():
+                m_id, wat, fij = row
+                if wat: phone_to_id[wat] = m_id
+                if fij: phone_to_id[fij] = m_id
+                
+        if empresas_sin_tel:
+            format_strings_emp = ','.join(['%s'] * len(empresas_sin_tel))
+            cursor.execute(f"SELECT id, LOWER(TRIM(empresa)) FROM prospectos_master WHERE empresa IN ({format_strings_emp})", tuple(empresas_sin_tel))
+            for row in cursor.fetchall():
+                m_id, emp_name = row
+                phone_to_id[f"no_phone_{emp_name}"] = m_id
 
         # 3. Insertar/Actualizar en prospecto_organizacion
         query_rel = """INSERT INTO prospecto_organizacion 
@@ -437,14 +640,25 @@ def persistir_leads(leads):
         
         valores_rel = []
         for l in leads:
-            p_id = phone_to_id.get(l['telefono_whatsapp']) or phone_to_id.get(l['telefono_fijo_oficina'])
+            tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+            key = tel if tel else f"no_phone_{l['empresa'].lower().strip()}"
+            p_id = phone_to_id.get(key)
             if p_id:
+                detalles = (l.get('origen_detalles') or '').lower()
+                prioridad = l.get('priority')
+                if not prioridad:
+                    if l.get('fuente_descubrimiento') == 'empleo' and ('dolor manual:' in detalles or 'erp:' in detalles):
+                        prioridad = 'alfa'
+                    elif l.get('vacantes_activas'):
+                        prioridad = 'bravo'
+                    else:
+                        prioridad = 'charlie'
                 valores_rel.append((
                     p_id,
                     l.get('organizacion_id'),
                     l.get('user_id'),
-                    'Nuevo',
-                    'charlie'
+                    'pendiente',
+                    prioridad
                 ))
 
         if valores_rel:

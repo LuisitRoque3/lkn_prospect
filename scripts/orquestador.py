@@ -9,8 +9,8 @@ from mysql.connector import Error
 # Asegurar que se puedan importar módulos locales
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from config import GIROS, CIUDADES, DB_CONFIG
-from extractor_inteligente import motor_google_places, persistir_leads
+from config import GIROS, CIUDADES, DB_CONFIG, ACTIVAR_GOOGLE_MAPS_FALLBACK
+from extractor_inteligente import motor_google_places, persistir_leads, generar_identidad_empresa
 from extractor_empleos import motor_empleos_y_enriquecimiento
 from extractor_denue import motor_denue_y_enriquecimiento
 
@@ -78,6 +78,26 @@ def registrar_fin_historial(historial_id, leads_encontrados, leads_nuevos, estad
         conexion.commit()
     except Exception as e:
         print(f"[-] Error al registrar fin de historial: {e}")
+    finally:
+        if 'conexion' in locals() and conexion.is_connected():
+            cursor.close()
+            conexion.close()
+
+def registrar_ejecucion_omitida(motivo):
+    """
+    Registra explícitamente en historial_extracciones cuando el cron automático
+    se omite por ausencia de configuraciones activas, evitando generar leads huérfanos.
+    """
+    try:
+        conexion = mysql.connector.connect(**DB_CONFIG)
+        cursor = conexion.cursor()
+        query = """INSERT INTO historial_extracciones
+                   (tipo, giro, ciudad, leads_encontrados, leads_nuevos, estado, error_mensaje, organizacion_id, created_at, updated_at)
+                   VALUES ('automatica', 'N/A', 'N/A', 0, 0, 'omitido', %s, NULL, NOW(), NOW())"""
+        cursor.execute(query, (motivo,))
+        conexion.commit()
+    except Exception as e:
+        print(f"[-] Error al registrar ejecución omitida: {e}")
     finally:
         if 'conexion' in locals() and conexion.is_connected():
             cursor.close()
@@ -162,7 +182,12 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
 
         # --- DETECTAR SI SE REQUIERE GOOGLE MAPS ---
         # Evaluar cuántos leads nuevos tenemos de las fuentes gratuitas antes de ir a Google
-        telefonos_fases = [l['telefono_whatsapp'] for l in todos_los_leads if l.get('telefono_whatsapp')]
+        telefonos_fases = []
+        for l in todos_los_leads:
+            val = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+            if val:
+                telefonos_fases.append(val)
+        
         nuevos_estimados = len(telefonos_fases)
         
         if telefonos_fases:
@@ -171,10 +196,21 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
                 cursor_check = conexion_check.cursor()
                 format_strings = ','.join(['%s'] * len(telefonos_fases))
                 if organizacion_id:
-                    cursor_check.execute(f"SELECT telefono_whatsapp FROM prospectos_scrapping WHERE telefono_whatsapp IN ({format_strings}) AND organizacion_id = %s", tuple(telefonos_fases) + (organizacion_id,))
+                    query = f"""SELECT telefono_whatsapp, telefono_fijo_oficina 
+                               FROM prospectos_scrapping 
+                               WHERE (telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})) AND organizacion_id = %s"""
+                    cursor_check.execute(query, tuple(telefonos_fases) + tuple(telefonos_fases) + (organizacion_id,))
                 else:
-                    cursor_check.execute(f"SELECT telefono_whatsapp FROM prospectos_scrapping WHERE telefono_whatsapp IN ({format_strings}) AND organizacion_id IS NULL", tuple(telefonos_fases))
-                existentes = {r[0] for r in cursor_check.fetchall()}
+                    query = f"""SELECT telefono_whatsapp, telefono_fijo_oficina 
+                               FROM prospectos_scrapping 
+                               WHERE (telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})) AND organizacion_id IS NULL"""
+                    cursor_check.execute(query, tuple(telefonos_fases) + tuple(telefonos_fases))
+                
+                existentes = set()
+                for r in cursor_check.fetchall():
+                    if r[0]: existentes.add(r[0])
+                    if r[1]: existentes.add(r[1])
+                
                 nuevos_estimados = len([t for t in telefonos_fases if t not in existentes])
                 cursor_check.close()
                 conexion_check.close()
@@ -183,8 +219,10 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
 
         print(f"[*] Leads nuevos estimados de fuentes gratuitas: {nuevos_estimados}")
         
-        ejecutar_maps = True
-        if nuevos_estimados >= 10:
+        ejecutar_maps = ACTIVAR_GOOGLE_MAPS_FALLBACK
+        if not ejecutar_maps:
+            print("[*] [AHORRO API] Fase 3 (Google Maps genérico) desactivada por configuración.")
+        elif nuevos_estimados >= 10:
             print("[*] Se alcanzó la meta de 10 leads nuevos con fuentes gratuitas. Se omite Google Maps.")
             ejecutar_maps = False
         elif esta_saturado(giro, ciudad, organizacion_id):
@@ -208,9 +246,20 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
                 lead['organizacion_id'] = organizacion_id
                 lead['user_id'] = None
                 
-            # Eliminar duplicados de teléfonos en esta corrida
-            leads_unicos = {l['telefono_whatsapp']: l for l in todos_los_leads}.values()
-            leads_finales = list(leads_unicos)
+            # Eliminar duplicados en esta corrida (conservando leads sin teléfono mediante identidad verificable)
+            leads_dict = {}
+            for idx, l in enumerate(todos_los_leads):
+                key = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+                if not key:
+                    identidad = generar_identidad_empresa(
+                        l.get('empresa', ''),
+                        l.get('ubicacion_local', ''),
+                        l.get('url_origen', '')
+                    )
+                    l['identidad_empresa_hash'] = identidad
+                    key = f"id_{identidad}" if identidad else f"unverified_{idx}"
+                leads_dict[key] = l
+            leads_finales = list(leads_dict.values())
             
             print(f"\n[*] Guardando {len(leads_finales)} leads únicos...")
             total_encontrados, nuevos_count = persistir_leads(leads_finales)
@@ -240,44 +289,113 @@ def parse_param(param_str, fallback_catalog):
     except (json.JSONDecodeError, TypeError):
         return [str(param_str)]
 
+def obtener_siguiente_combinacion(organizacion_id, giros, ciudades):
+    """
+    Determina la siguiente combinación (giro, ciudad) a procesar basándose en el historial.
+    Prioriza las combinaciones que nunca se han ejecutado o las que llevan más tiempo sin ejecutarse (Round-Robin).
+    """
+    if not giros or not ciudades:
+        return None, None
+        
+    import datetime
+    
+    # Generar todos los pares posibles
+    pares_posibles = [(g, c) for g in giros for c in ciudades]
+    
+    try:
+        conexion = mysql.connector.connect(**DB_CONFIG)
+        cursor = conexion.cursor(dictionary=True)
+        
+        # Obtener la fecha de la última ejecución completada o con error para cada par de la organización
+        if organizacion_id:
+            query = """SELECT giro, ciudad, MAX(created_at) as ultimo_uso 
+                       FROM historial_extracciones 
+                       WHERE organizacion_id = %s
+                       GROUP BY giro, ciudad"""
+            cursor.execute(query, (organizacion_id,))
+        else:
+            query = """SELECT giro, ciudad, MAX(created_at) as ultimo_uso 
+                       FROM historial_extracciones 
+                       WHERE organizacion_id IS NULL
+                       GROUP BY giro, ciudad"""
+            cursor.execute(query)
+            
+        rows = cursor.fetchall()
+        cursor.close()
+        conexion.close()
+        
+        # Mapear las últimas ejecuciones
+        ultimo_uso_map = {}
+        for r in rows:
+            key = (r['giro'].lower().strip(), r['ciudad'].lower().strip())
+            ultimo_uso_map[key] = r['ultimo_uso']
+            
+        # Evaluar cada par y asignarle su fecha de último uso
+        pares_evaluados = []
+        for g, c in pares_posibles:
+            key = (g.lower().strip(), c.lower().strip())
+            ultimo_uso = ultimo_uso_map.get(key)
+            if ultimo_uso is None:
+                # Si nunca se ha usado, asignarle una fecha muy antigua
+                fecha_sort = datetime.datetime(1970, 1, 1)
+            else:
+                fecha_sort = ultimo_uso
+            pares_evaluados.append((fecha_sort, g, c))
+            
+        # Ordenar por fecha de último uso (ascendente: los más viejos o nunca usados primero)
+        pares_evaluados.sort(key=lambda x: x[0])
+        
+        if pares_evaluados:
+            return pares_evaluados[0][1], pares_evaluados[0][2]
+            
+    except Exception as e:
+        print(f"[-] Error al calcular siguiente combinación por historial: {e}")
+        
+    # Fallback a random si algo falla
+    return random.choice(giros), random.choice(ciudades)
+
 def main():
     actualizar_estado_motor("ejecutando")
+    estado_final = "completado"
     try:
-        # Soporte para argumentos manuales: python orquestador.py "giro" "ciudad"
+        # Soporte para argumentos manuales: python orquestador.py "giro" "ciudad" [organizacion_id]
         if len(sys.argv) > 2:
             giro_arg = sys.argv[1]
             ciudad_arg = sys.argv[2]
-            ejecutar_extraccion_para_combinacion(giro_arg, ciudad_arg, organizacion_id=None, tipo='manual')
+            org_arg = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else None
+            ejecutar_extraccion_para_combinacion(giro_arg, ciudad_arg, organizacion_id=org_arg, tipo='manual')
             return
 
         # Consultar tareas programadas por organizaciones en la base de datos
         tareas_activas = obtener_configuraciones_activas()
-        
+
         if tareas_activas:
             print(f"[*] Se encontraron {len(tareas_activas)} tareas programadas activas.")
             for tarea in tareas_activas:
                 # Decodificar giros y ciudades (soporta múltiples en JSON o texto simple antiguo)
                 giros_disponibles = parse_param(tarea['giro'], GIROS)
                 ciudades_disponibles = parse_param(tarea['ciudad'], CIUDADES)
-                
-                # Elegir aleatoriamente uno de cada lista configurada para ESTA tarea
-                giro_elegido = random.choice(giros_disponibles)
-                ciudad_elegida = random.choice(ciudades_disponibles)
-                
+
+                # Elegir la siguiente combinación según Round-Robin determinista
+                giro_elegido, ciudad_elegida = obtener_siguiente_combinacion(
+                    tarea['organizacion_id'],
+                    giros_disponibles,
+                    ciudades_disponibles
+                )
+
                 ejecutar_extraccion_para_combinacion(
-                    giro=giro_elegido, 
-                    ciudad=ciudad_elegida, 
+                    giro=giro_elegido,
+                    ciudad=ciudad_elegida,
                     organizacion_id=tarea['organizacion_id'],
                     tipo='automatica'
                 )
         else:
-            # Fallback histórico: Si no hay tareas activas, hacer una corrida aleatoria de catálogo completo
-            print("[*] No hay tareas activas programadas en BD. Usando fallback de catálogo aleatorio...")
-            giro_aleatorio = random.choice(GIROS)
-            ciudad_aleatoria = random.choice(CIUDADES)
-            ejecutar_extraccion_para_combinacion(giro_aleatorio, ciudad_aleatoria, organizacion_id=None, tipo='automatica')
+            motivo = "Ejecución automática omitida: no existen tareas activas en configuraciones_extraccion."
+            print(f"[*] {motivo}")
+            registrar_ejecucion_omitida(motivo)
+            estado_final = "omitido"
     finally:
-        actualizar_estado_motor("completado")
+        actualizar_estado_motor(estado_final)
 
 if __name__ == "__main__":
     main()

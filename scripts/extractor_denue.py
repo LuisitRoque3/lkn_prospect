@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import mysql.connector
 from mysql.connector import Error
 from config import DB_CONFIG, GOOGLE_PLACES_API_KEY, DENUE_API_TOKEN, CIUDADES, GIROS
-from extractor_inteligente import obtener_datos_places
+from extractor_inteligente import obtener_datos_places, enriquecer_gratis_primero
 
 # Mapeo de ciudades a códigos de entidad federativa de México (INEGI)
 ENTIDADES_INEGI = {
@@ -62,7 +62,10 @@ def consultar_denue_inegi(giro, ciudad):
                             'empresa': nombre,
                             'tamano_empresa': tamano,
                             'direccion': direccion,
-                            'ciudad': ciudad
+                            'ciudad': ciudad,
+                            'telefono_denue': (r.get('Telefono') or '').strip() or None,
+                            'correo_denue': (r.get('Correo_e') or '').strip() or None,
+                            'web_denue': (r.get('Sitio_internet') or '').strip() or None
                         })
             else:
                 print(f"[DENUE] Advertencia o error de la API: {results}")
@@ -74,50 +77,76 @@ def consultar_denue_inegi(giro, ciudad):
 
 def motor_denue_y_enriquecimiento(giro, ciudad):
     """
-    Ejecuta el flujo: consulta el DENUE y busca en Google Places para rellenar los datos de contacto.
+    Ejecuta el flujo: consulta el DENUE, aprovecha datos nativos + fuentes gratuitas,
+    deduplica contra prospectos_master y solo usa Google Places si sigue sin teléfono.
     """
     empresas_denue = consultar_denue_inegi(giro, ciudad)
     leads_enriquecidos = []
-    
+
+    # Pre-cargar empresas existentes en la BD para no gastar API en duplicados
+    empresas_existentes = set()
+    try:
+        conexion_check = mysql.connector.connect(**DB_CONFIG)
+        cursor_check = conexion_check.cursor()
+        cursor_check.execute("SELECT LOWER(TRIM(empresa)) FROM prospectos_master")
+        empresas_existentes = {r[0] for r in cursor_check.fetchall() if r[0]}
+        cursor_check.close()
+        conexion_check.close()
+    except Exception as e:
+        print(f"[-] Error al consultar empresas existentes en DENUE: {e}")
+
     for emp in empresas_denue:
         nombre_empresa = emp['empresa']
+        if nombre_empresa.lower().strip() in empresas_existentes:
+            continue
+
         tamano = emp['tamano_empresa']
-        print(f"\n[ENRIQUECER] Buscando contacto de DENUE lead: '{nombre_empresa}' en '{ciudad}'...")
-        
-        # Buscamos en Google Places
-        query = f"{nombre_empresa} {ciudad}"
-        
-        try:
-            results, _ = obtener_datos_places(query, max_results=1)
-            if results:
-                best_match = results[0]
-                telefono = best_match.get('formatted_phone_number')
-                web = best_match.get('website')
-                direccion = best_match.get('formatted_address', emp['direccion'])
-                
-                if telefono: # Filtro crítico
-                    dominio = urlparse(web).netloc.replace('www.', '') if web else 'N/A'
-                    
-                    leads_enriquecidos.append({
-                        'empresa': nombre_empresa,
-                        'giro_negocio': giro,
-                        'director_nombre': 'Dueño / Encargado',
-                        'correo_corporativo': 'N/A',
-                        'telefono_whatsapp': telefono,
-                        'tamano_estimado': tamano, # Del DENUE
-                        'ubicacion_local': direccion,
-                        'url_origen': dominio,
-                        'fuente_descubrimiento': 'denue',
-                        'vacantes_activas': 0,
-                        'puestos_buscados': 'N/A',
-                        'tamano_empresa': tamano,
-                        'origen_detalles': f"Registro oficial DENUE (INEGI)"
-                    })
-                    print(f"[ENRIQUECER] [+] ¡Encontrado teléfono!: {telefono}")
-            time.sleep(0.35)
-        except Exception as e:
-            print(f"[-] Error enriqueciendo lead de DENUE {nombre_empresa}: {e}")
-            
+        telefono = emp.get('telefono_denue')
+        correo = emp.get('correo_denue')
+        web = emp.get('web_denue')
+        direccion = emp['direccion']
+
+        # 1. Intentar fuentes gratuitas primero si falta teléfono o web
+        if not telefono or not web:
+            gratis = enriquecer_gratis_primero(nombre_empresa, ciudad, telefono, correo, web)
+            telefono = gratis.get('telefono') or telefono
+            correo = gratis.get('correo') if gratis.get('correo') != 'N/A' else correo
+            web = gratis.get('web') if gratis.get('web') != 'N/A' else web
+
+        # 2. Solo si sigue sin teléfono, consultar Google Places (con tope diario)
+        if not telefono:
+            print(f"\n[ENRIQUECER DENUE] Sin teléfono gratis para '{nombre_empresa}', consultando Google Places...")
+            query = f"{nombre_empresa} {ciudad}"
+            try:
+                results, _ = obtener_datos_places(query, max_results=1)
+                if results:
+                    best_match = results[0]
+                    telefono = best_match.get('formatted_phone_number') or telefono
+                    web = best_match.get('website') or web
+                    direccion = best_match.get('formatted_address', direccion)
+                time.sleep(0.35)
+            except Exception as e:
+                print(f"[-] Error enriqueciendo lead de DENUE {nombre_empresa}: {e}")
+
+        if telefono:
+            dominio = urlparse(web if web and web.startswith('http') else f"https://{web}").netloc.replace('www.', '') if web and web != 'N/A' else 'N/A'
+            leads_enriquecidos.append({
+                'empresa': nombre_empresa,
+                'giro_negocio': giro,
+                'director_nombre': 'Dueño / Encargado',
+                'correo_corporativo': correo or 'N/A',
+                'telefono_whatsapp': telefono,
+                'tamano_estimado': tamano,
+                'ubicacion_local': direccion,
+                'url_origen': dominio,
+                'fuente_descubrimiento': 'denue',
+                'vacantes_activas': 0,
+                'puestos_buscados': 'N/A',
+                'tamano_empresa': tamano,
+                'origen_detalles': "Registro oficial DENUE (INEGI)"
+            })
+            print(f"[DENUE] [+] Lead listo: {nombre_empresa} | Tel: {telefono}")
+
     return leads_enriquecidos
 
 if __name__ == "__main__":
