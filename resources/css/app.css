@@ -8,6 +8,29 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
 }
 
+/* Variables de Tema Linear (Obsidian) */
+:root {
+    --bg-primary: #080710;
+    --bg-secondary: #0c0b14;
+    --bg-tertiary: #12111a;
+    --bg-hover: rgba(255, 255, 255, 0.05);
+
+    --border-primary: rgba(255, 255, 255, 0.08);
+    --border-secondary: rgba(255, 255, 255, 0.15);
+    --border-glow: rgba(120, 119, 198, 0.2);
+
+    --text-primary: #f7f8f8;
+    --text-secondary: #b4bcd0;
+    --text-muted: #8a8f98;
+
+    --accent-purple: #5e6ad2;
+    --accent-purple-glow: rgba(94, 106, 210, 0.15);
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --transition-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 /* Prevenir zooms inestables automáticos de iOS al enfocar inputs */
 @media (max-width: 767px) {
     input[type="text"],
@@ -40,6 +63,29 @@
 
 .animate-loading-bar {
     animation: loading-bar 1.5s infinite ease-in-out;
+}
+
+/* Efecto de borde interactivo Glow-card */
+.glow-card {
+    position: relative;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    transition: border-color 0.3s var(--transition-smooth);
+}
+
+.glow-card:hover {
+    border-color: var(--border-secondary);
+}
+
+/* Estilización de scrollbars modernos */
+.scrollbar-none::-webkit-scrollbar {
+    display: none;
+}
+.scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
 }
 
 

@@ -15,6 +15,7 @@ class Prospecto extends Model
 
     protected $casts = [
         'opened_at' => 'datetime',
+        'open_count' => 'integer',
     ];
 
     public function getCleanPhoneAttribute()
@@ -33,9 +34,14 @@ class Prospecto extends Model
         $phone = $this->clean_phone;
         if (!$phone) return '#';
         
-        $empresa = urlencode($this->empresa);
-        $mensaje = "Hola, me comunico de Locknode. He analizado el crecimiento operativo de {$empresa} y me gustaría compartirles nuestro modelo de control. ¿Con quién podría rebotar esto brevemente?";
-        return "https://wa.me/{$phone}?text={$mensaje}";
+        $empresa = $this->empresa;
+        if ($this->vacantes_activas && !empty($this->puestos_buscados) && $this->puestos_buscados !== 'N/A') {
+            $puesto = $this->puestos_buscados;
+            $mensaje = "Hola, vi que en {$empresa} están buscando personal para la vacante de {$puesto}. ¿Sigue disponible? Me gustaría presentarte una solución de control operativo para tu equipo.";
+        } else {
+            $mensaje = "Hola, me comunico de Locknode. He analizado el crecimiento operativo de {$empresa} y me gustaría compartirles nuestro modelo de control. ¿Con quién podría rebotar esto brevemente?";
+        }
+        return "https://wa.me/{$phone}?text=" . urlencode($mensaje);
     }
 
     public function master()
@@ -54,11 +60,13 @@ class Prospecto extends Model
     {
         // Campos que pertenecen a la tabla maestra (prospectos_master)
         $masterFields = [
-            'empresa', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
-            'tiene_whatsapp', 'fuente_descubrimiento', 'vacantes_activas', 'puestos_buscados', 
-            'tamano_empresa', 'origen_detalles', 'tamano_estimado', 'ubicacion_local', 
+            'empresa', 'identidad_empresa_hash', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
+            'tiene_whatsapp', 'fuente_descubrimiento', 'vacantes_activas', 'puestos_buscados',
+            'tamano_empresa', 'origen_detalles', 'tamano_estimado', 'ubicacion_local',
             'url_origen', 'giro_negocio'
         ];
+
+        $skipMasterUpdate = (bool) ($options['skip_master_update'] ?? false);
 
         $attributes = $this->getAttributes();
 
@@ -79,7 +87,7 @@ class Prospecto extends Model
             unset($pivotData['actualizado_at']);
         }
 
-        DB::transaction(function () use ($masterData, &$pivotData) {
+        DB::transaction(function () use ($masterData, &$pivotData, $skipMasterUpdate) {
             $phone = $masterData['telefono_whatsapp'] ?? null;
             $masterId = $this->prospecto_id ?? null;
 
@@ -92,8 +100,8 @@ class Prospecto extends Model
             }
 
             if ($masterId) {
-                // Actualizar master existente
-                if (!empty($masterData)) {
+                // Actualizar master existente solo si no está protegido por compartición entre orgs
+                if (!$skipMasterUpdate && !empty($masterData)) {
                     DB::table('prospectos_master')->where('id', $masterId)->update(array_merge($masterData, ['updated_at' => now()]));
                 }
             } else {
