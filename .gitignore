@@ -25,3 +25,9 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+__pycache__/
+*.py[cod]
+01-ARQUITECTURA.md
+storage/app/audit_reports/
+.agents/skills/ventas_locknode/
+scripts/.env*
