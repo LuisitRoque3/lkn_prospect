@@ -2,20 +2,19 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\Prospecto;
+use Illuminate\Support\Facades\DB;
 
 class TrackingController extends Controller
 {
     public function track($uuid)
     {
-        // Buscar el prospecto por el UUID
-        $prospecto = Prospecto::where('tracking_uuid', $uuid)->first();
-
-        if ($prospecto) {
-            $prospecto->opened_at = now();
-            $prospecto->open_count = $prospecto->open_count + 1;
-            $prospecto->save();
+        if (is_string($uuid) && $uuid !== '') {
+            DB::table('prospecto_organizacion')
+                ->where('tracking_uuid', $uuid)
+                ->increment('open_count', 1, [
+                    'opened_at' => now(),
+                    'updated_at' => now(),
+                ]);
         }
 
         // Píxel transparente de 1x1 (GIF)

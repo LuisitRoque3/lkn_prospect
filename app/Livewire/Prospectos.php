@@ -5,6 +5,8 @@ namespace App\Livewire;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Models\Prospecto;
+use App\Models\PlantillaWhatsapp;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Auth;
 use App\Mail\ColdOutreachMail;
@@ -12,6 +14,10 @@ use App\Mail\ColdOutreachMail;
 class Prospectos extends Component
 {
     use WithPagination;
+
+    public const ALLOWED_STATUSES = ['pendiente', 'enviado', 'respondido', 'descartado'];
+    public const ALLOWED_PRIORITIES = ['alfa', 'bravo', 'charlie'];
+    public const ALLOWED_SORT_FIELDS = ['creado_at', 'empresa', 'estado_contacto', 'priority'];
 
     public $search = '';
     public $statusFilter = '';
@@ -106,6 +112,10 @@ class Prospectos extends Component
 
     public function sortBy($field)
     {
+        if (!in_array($field, self::ALLOWED_SORT_FIELDS, true)) {
+            return;
+        }
+
         if ($this->sortField === $field) {
             $this->sortDirection = $this->sortDirection === 'asc' ? 'desc' : 'asc';
         } else {
@@ -202,10 +212,25 @@ class Prospectos extends Component
     public function cargarPlantillas()
     {
         try {
-            $this->plantillasList = \App\Models\PlantillaWhatsapp::all()->toArray();
+            $orgIds = $this->getUserOrgIds();
+            $this->plantillasList = PlantillaWhatsapp::where(function ($q) use ($orgIds) {
+                $q->whereNull('organizacion_id');
+                if (!empty($orgIds)) {
+                    $q->orWhereIn('organizacion_id', $orgIds);
+                }
+            })->orderBy('id')->get()->toArray();
         } catch (\Exception $e) {
             $this->plantillasList = [];
         }
+    }
+
+    private function canManageTemplate(PlantillaWhatsapp $template): bool
+    {
+        if (is_null($template->organizacion_id)) {
+            return (bool) Auth::user()->is_admin;
+        }
+
+        return in_array((int) $template->organizacion_id, array_map('intval', $this->getUserOrgIds()), true);
     }
 
     public function getTemplates()
@@ -221,15 +246,22 @@ class Prospectos extends Component
             'tempTemplateMensaje' => 'required|string',
         ]);
 
+        $orgIds = $this->getUserOrgIds();
+        $defaultOrgId = $orgIds[0] ?? null;
+
         if ($this->tempTemplateId) {
-            $template = \App\Models\PlantillaWhatsapp::findOrFail($this->tempTemplateId);
+            $template = PlantillaWhatsapp::findOrFail($this->tempTemplateId);
+            if (!$this->canManageTemplate($template)) {
+                abort(403, 'No tienes permiso para editar esta plantilla.');
+            }
             $template->update([
                 'titulo' => $this->tempTemplateTitulo,
                 'mensaje' => $this->tempTemplateMensaje,
             ]);
             session()->flash('message', 'Plantilla actualizada.');
         } else {
-            \App\Models\PlantillaWhatsapp::create([
+            PlantillaWhatsapp::create([
+                'organizacion_id' => $defaultOrgId,
                 'titulo' => $this->tempTemplateTitulo,
                 'mensaje' => $this->tempTemplateMensaje,
             ]);
@@ -242,7 +274,10 @@ class Prospectos extends Component
 
     public function editTemplate($id)
     {
-        $template = \App\Models\PlantillaWhatsapp::findOrFail($id);
+        $template = PlantillaWhatsapp::findOrFail($id);
+        if (!$this->canManageTemplate($template)) {
+            abort(403, 'No tienes permiso para editar esta plantilla.');
+        }
         $this->tempTemplateId = $template->id;
         $this->tempTemplateTitulo = $template->titulo;
         $this->tempTemplateMensaje = $template->mensaje;
@@ -250,7 +285,11 @@ class Prospectos extends Component
 
     public function deleteTemplate($id)
     {
-        \App\Models\PlantillaWhatsapp::findOrFail($id)->delete();
+        $template = PlantillaWhatsapp::findOrFail($id);
+        if (!$this->canManageTemplate($template)) {
+            abort(403, 'No tienes permiso para eliminar esta plantilla.');
+        }
+        $template->delete();
         $this->cargarPlantillas(); // Recargar caché
         session()->flash('message', 'Plantilla eliminada.');
     }
@@ -262,7 +301,7 @@ class Prospectos extends Component
 
     public function openWhatsappModal($id)
     {
-        $this->selectedProspectForWhatsapp = Prospecto::findOrFail($id);
+        $this->selectedProspectForWhatsapp = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->findOrFail($id);
         $this->whatsappMessage = '';
         $this->selectedTemplate = null;
         $this->showWhatsappModal = true;
@@ -313,11 +352,22 @@ class Prospectos extends Component
     public function confirmWhatsappStatus($hasWhatsapp)
     {
         if ($this->selectedProspectForWhatsapp) {
-            $this->selectedProspectForWhatsapp->tiene_whatsapp = (bool)$hasWhatsapp;
-            if ($hasWhatsapp) {
-                $this->selectedProspectForWhatsapp->estado_contacto = 'enviado';
+            $prospecto = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())
+                ->findOrFail($this->selectedProspectForWhatsapp->id);
+
+            $sharedCount = DB::table('prospecto_organizacion')
+                ->where('prospecto_id', $prospecto->prospecto_id)
+                ->distinct()
+                ->count('organizacion_id');
+
+            $skipMaster = ($sharedCount > 1 && !Auth::user()->is_admin);
+            if (!$skipMaster) {
+                $prospecto->tiene_whatsapp = (bool) $hasWhatsapp;
             }
-            $this->selectedProspectForWhatsapp->save();
+            if ($hasWhatsapp) {
+                $prospecto->estado_contacto = 'enviado';
+            }
+            $prospecto->save(['skip_master_update' => $skipMaster]);
         }
         $this->closeWhatsappModal();
     }
@@ -331,17 +381,35 @@ class Prospectos extends Component
 
         if ($this->prospectoId) {
             $prospecto = Prospecto::whereIn('organizacion_id', $orgIds)->findOrFail($this->prospectoId);
-            $prospecto->update([
-                'empresa' => $this->empresa,
-                'ubicacion_local' => $this->ubicacion_local,
-                'director_nombre' => $this->director_nombre,
-                'correo_corporativo' => $this->correo_corporativo,
-                'telefono_whatsapp' => $this->telefono_whatsapp,
-                'telefono_fijo_oficina' => $this->telefono_fijo_oficina,
-                'estado_contacto' => $this->estado_contacto,
-                'priority' => $this->priority,
-            ]);
-            session()->flash('message', 'Prospecto actualizado exitosamente.');
+
+            $sharedCount = DB::table('prospecto_organizacion')
+                ->where('prospecto_id', $prospecto->prospecto_id)
+                ->distinct()
+                ->count('organizacion_id');
+
+            $skipMaster = ($sharedCount > 1 && !Auth::user()->is_admin);
+
+            if ($skipMaster) {
+                $prospecto->fill([
+                    'estado_contacto' => $this->estado_contacto,
+                    'priority' => $this->priority,
+                ]);
+                $prospecto->save(['skip_master_update' => true]);
+                session()->flash('message', 'Estado comercial actualizado. Los datos maestros compartidos entre organizaciones solo pueden ser editados por un administrador.');
+            } else {
+                $prospecto->fill([
+                    'empresa' => $this->empresa,
+                    'ubicacion_local' => $this->ubicacion_local,
+                    'director_nombre' => $this->director_nombre,
+                    'correo_corporativo' => $this->correo_corporativo,
+                    'telefono_whatsapp' => $this->telefono_whatsapp,
+                    'telefono_fijo_oficina' => $this->telefono_fijo_oficina,
+                    'estado_contacto' => $this->estado_contacto,
+                    'priority' => $this->priority,
+                ]);
+                $prospecto->save();
+                session()->flash('message', 'Prospecto actualizado exitosamente.');
+            }
         } else {
             // Generar uuid para tracking solo al crear
             $uuid = (string) \Illuminate\Support\Str::uuid();
@@ -373,19 +441,27 @@ class Prospectos extends Component
 
     public function updateStatus($id, $status)
     {
+        if (!in_array($status, self::ALLOWED_STATUSES, true)) {
+            return;
+        }
+
         $prospecto = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->find($id);
         if ($prospecto) {
             $prospecto->estado_contacto = $status;
-            $prospecto->save();
+            $prospecto->save(['skip_master_update' => true]);
         }
     }
 
     public function updatePriority($id, $priority)
     {
+        if (!in_array($priority, self::ALLOWED_PRIORITIES, true)) {
+            return;
+        }
+
         $prospecto = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->find($id);
         if ($prospecto) {
             $prospecto->priority = $priority;
-            $prospecto->save();
+            $prospecto->save(['skip_master_update' => true]);
         }
     }
 
@@ -429,14 +505,29 @@ class Prospectos extends Component
 
         if ($this->search) {
             $term = trim($this->search);
-            if (strlen($term) >= 3) {
-                $query->whereIn('prospecto_id', function($q) use ($term) {
-                    $q->select('id')
-                      ->from('prospectos_master')
-                      ->whereRaw("MATCH(empresa, director_nombre) AGAINST(? IN BOOLEAN MODE)", [$term . '*']);
-                });
+            $cleanTerm = trim(preg_replace('/[+\-><()~*"@]+/', ' ', $term));
+            $isMysql = in_array(DB::getDriverName(), ['mysql', 'mariadb'], true);
+
+            if ($isMysql && strlen($cleanTerm) >= 3) {
+                $booleanQuery = collect(preg_split('/\s+/', $cleanTerm))
+                    ->filter(fn ($w) => strlen($w) >= 2)
+                    ->map(fn ($w) => '+' . $w . '*')
+                    ->implode(' ');
+
+                if ($booleanQuery !== '') {
+                    $query->whereIn('prospecto_id', function ($q) use ($booleanQuery) {
+                        $q->select('id')
+                          ->from('prospectos_master')
+                          ->whereRaw("MATCH(empresa, director_nombre) AGAINST(? IN BOOLEAN MODE)", [$booleanQuery]);
+                    });
+                } else {
+                    $query->where(function ($q) use ($term) {
+                        $q->where('empresa', 'like', '%' . $term . '%')
+                          ->orWhere('director_nombre', 'like', '%' . $term . '%');
+                    });
+                }
             } else {
-                $query->where(function($q) use ($term) {
+                $query->where(function ($q) use ($term) {
                     $q->where('empresa', 'like', '%' . $term . '%')
                       ->orWhere('director_nombre', 'like', '%' . $term . '%');
                 });
@@ -444,7 +535,11 @@ class Prospectos extends Component
         }
 
         if ($this->statusFilter) {
-            $query->where('estado_contacto', $this->statusFilter);
+            if ($this->statusFilter === 'pendiente') {
+                $query->whereIn('estado_contacto', ['pendiente', 'Nuevo']);
+            } else {
+                $query->where('estado_contacto', $this->statusFilter);
+            }
         }
 
         if ($this->priorityFilter) {
@@ -483,29 +578,38 @@ class Prospectos extends Component
 
     public function ejecutarEliminacionMasiva()
     {
-        $count = $this->getFilteredQuery()->count();
-        if ($count > 0) {
-            $this->getFilteredQuery()->delete();
-            session()->flash('message', "Se eliminaron {$count} prospectos masivamente.");
+        $orgIds = $this->getUserOrgIds();
+        $relationIds = $this->getFilteredQuery()->pluck('id')->all();
+        $count = count($relationIds);
+
+        if ($count > 0 && !empty($orgIds)) {
+            $deleted = DB::table('prospecto_organizacion')
+                ->whereIn('organizacion_id', $orgIds)
+                ->whereIn('id', $relationIds)
+                ->delete();
+
+            session()->flash('message', "Se eliminaron {$deleted} relaciones comerciales de tu organización.");
         }
 
         $this->showDeleteConfirmModal = false;
-        
+
         // Limpiar caché
-        $orgIds = $this->getUserOrgIds();
         foreach ($orgIds as $orgId) {
             \Illuminate\Support\Facades\Cache::forget("giros_disponibles_org_" . ($orgId ?? 'null'));
         }
         sort($orgIds);
         \Illuminate\Support\Facades\Cache::forget("giros_disponibles_orgs_" . implode('_', $orgIds));
-        
+
         $this->cargarGirosDisponibles();
     }
 
     public function render()
     {
+        $sortField = in_array($this->sortField, self::ALLOWED_SORT_FIELDS, true) ? $this->sortField : 'creado_at';
+        $sortDirection = $this->sortDirection === 'asc' ? 'asc' : 'desc';
+
         return view('livewire.prospectos', [
-            'prospectos' => $this->getFilteredQuery()->orderBy($this->sortField, $this->sortDirection)->paginate(15),
+            'prospectos' => $this->getFilteredQuery()->orderBy($sortField, $sortDirection)->paginate(15),
             'girosDisponibles' => $this->girosDisponibles
         ]);
     }
