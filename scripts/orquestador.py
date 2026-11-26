@@ -10,7 +10,7 @@ from mysql.connector import Error
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from config import GIROS, CIUDADES, DB_CONFIG, ACTIVAR_GOOGLE_MAPS_FALLBACK
-from extractor_inteligente import motor_google_places, persistir_leads, generar_identidad_empresa
+from extractor_inteligente import motor_google_places, persistir_leads_con_reporte, generar_identidad_empresa
 from extractor_empleos import motor_empleos_y_enriquecimiento
 from extractor_denue import motor_denue_y_enriquecimiento
 
@@ -262,8 +262,18 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
             leads_finales = list(leads_dict.values())
             
             print(f"\n[*] Guardando {len(leads_finales)} leads únicos...")
-            total_encontrados, nuevos_count = persistir_leads(leads_finales)
-            registrar_fin_historial(historial_id, total_encontrados, nuevos_count, estado='completado')
+            total_encontrados, nuevos_count, errores = persistir_leads_con_reporte(leads_finales)
+            if errores:
+                estado_fin = 'parcial' if nuevos_count > 0 else 'error'
+                registrar_fin_historial(
+                    historial_id,
+                    total_encontrados,
+                    nuevos_count,
+                    estado=estado_fin,
+                    error_msg=json.dumps(errores, ensure_ascii=False)
+                )
+            else:
+                registrar_fin_historial(historial_id, total_encontrados, nuevos_count, estado='completado')
         else:
             print("\n[-] No se obtuvieron leads para esta combinación.")
             registrar_fin_historial(historial_id, 0, 0, estado='completado')

@@ -238,6 +238,19 @@ def _ruta_cuota_places():
     os.makedirs(storage_dir, exist_ok=True)
     return os.path.join(storage_dir, 'google_places_quota.json')
 
+def _ruta_commercial_reset_lock():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, 'storage', 'app', 'commercial_reset.lock')
+
+def _ruta_motor_writer_lock():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    storage_dir = os.path.join(base_dir, 'storage', 'app')
+    os.makedirs(storage_dir, exist_ok=True)
+    return os.path.join(storage_dir, 'motor_writer.lock')
+
+def _hay_reinicio_comercial_activo():
+    return os.path.exists(_ruta_commercial_reset_lock())
+
 def _verificar_y_consumir_cuota_places():
     """
     Controla el tope diario duro de llamadas a Google Places API con bloqueo
@@ -586,8 +599,9 @@ def enriquecer_gratis_primero(nombre_empresa, ubicacion, telefono_actual=None, c
 # ==========================================
 # BASE DE DATOS
 # ==========================================
-def persistir_leads(leads):
-    if not leads: return
+def _persistir_leads_impl(leads):
+    if not leads:
+        return 0, 0, []
     
     # Normalizar teléfonos de inmediato y enrutar tipo 800 a fijo
     for l in leads:
@@ -667,35 +681,40 @@ def persistir_leads(leads):
         except Exception as e:
             print(f"[-] Error al pre-calcular existentes por teléfono: {e}")
 
-    # Verificar por nombre para leads sin teléfono
-    if empresas_sin_tel:
+    # Verificar por identidad_empresa_hash verificable para leads sin teléfono (nunca por nombre solo)
+    hashes_sin_tel_pre = [
+        l['identidad_empresa_hash'] for l in leads
+        if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina') and l.get('identidad_empresa_hash')
+    ]
+    if hashes_sin_tel_pre:
         try:
             temp_conn = mysql.connector.connect(**DB_CONFIG)
             temp_cur = temp_conn.cursor()
-            format_strings = ','.join(['%s'] * len(empresas_sin_tel))
+            format_strings = ','.join(['%s'] * len(hashes_sin_tel_pre))
             if org_id:
-                query_check = f"""SELECT LOWER(TRIM(empresa)) FROM prospectos_scrapping 
-                               WHERE empresa IN ({format_strings}) AND organizacion_id = %s"""
-                params = tuple(empresas_sin_tel) + (org_id,)
+                query_check = f"""SELECT identidad_empresa_hash FROM prospectos_scrapping
+                               WHERE identidad_empresa_hash IN ({format_strings}) AND organizacion_id = %s"""
+                params = tuple(hashes_sin_tel_pre) + (org_id,)
             else:
-                query_check = f"""SELECT LOWER(TRIM(empresa)) FROM prospectos_scrapping 
-                               WHERE empresa IN ({format_strings}) AND organizacion_id IS NULL"""
-                params = tuple(empresas_sin_tel)
-            
+                query_check = f"""SELECT identidad_empresa_hash FROM prospectos_scrapping
+                               WHERE identidad_empresa_hash IN ({format_strings}) AND organizacion_id IS NULL"""
+                params = tuple(hashes_sin_tel_pre)
+
             temp_cur.execute(query_check, params)
             for r in temp_cur.fetchall():
-                existentes.add(f"no_phone_{r[0]}")
+                if r[0]:
+                    existentes.add(f"id_{r[0]}")
             temp_cur.close()
             temp_conn.close()
         except Exception as e:
-            print(f"[-] Error al pre-calcular existentes por nombre: {e}")
+            print(f"[-] Error al pre-calcular existentes por identidad verificable: {e}")
 
     # --- ENRIQUECIMIENTO (SOLO PARA LEADS NUEVOS) ---
     leads_a_enriquecer = [
-        l for l in leads 
-        if (l.get('telefono_whatsapp') not in existentes) and 
-           (l.get('telefono_fijo_oficina') not in existentes) and 
-           (f"no_phone_{l['empresa'].lower().strip()}" not in existentes)
+        l for l in leads
+        if (l.get('telefono_whatsapp') not in existentes) and
+           (l.get('telefono_fijo_oficina') not in existentes) and
+           (not l.get('identidad_empresa_hash') or f"id_{l['identidad_empresa_hash']}" not in existentes)
     ]
     print(f"\n[*] Nutriendo {len(leads_a_enriquecer)} leads nuevos (omitiendo {len(leads) - len(leads_a_enriquecer)} ya existentes)...")
     
@@ -725,21 +744,41 @@ def persistir_leads(leads):
                     l['correo_corporativo'] = site_info['correo']
                     print(f"   [+] Correo corporativo detectado en su web: {site_info['correo']}")
             
-    # Calcular conteo final de nuevos
+    # Calcular conteo base
     total_encontrados = len(leads)
     nuevos_count = len(leads_a_enriquecer)
+    errores_estructurados = []
 
     if not leads:
-        return total_encontrados, nuevos_count
+        return total_encontrados, nuevos_count, errores_estructurados
 
+    # Verificación de bloqueo por reinicio comercial dentro de persistir_leads()
+    if _hay_reinicio_comercial_activo():
+        err = {"empresa": None, "fase": "lock", "error": "commercial_reset.lock activo: escritura abortada."}
+        print(f"[BD] [-] {err['error']}")
+        return total_encontrados, 0, [err]
+
+    writer_lock_file = None
+    try:
+        writer_lock_file = open(_ruta_motor_writer_lock(), 'a+', encoding='utf-8')
+        if fcntl is not None:
+            fcntl.flock(writer_lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e_lock:
+        if writer_lock_file:
+            writer_lock_file.close()
+        err = {"empresa": None, "fase": "writer_lock", "error": f"No se pudo adquirir motor_writer.lock exclusivo: {e_lock}"}
+        print(f"[BD] [-] {err['error']}")
+        return total_encontrados, 0, [err]
+
+    procesados_ok = 0
     try:
         conexion = mysql.connector.connect(**DB_CONFIG)
+        conexion.autocommit = False
         cursor = conexion.cursor()
-        
-        # 1. Insertar/Actualizar en prospectos_master
-        query_master = """INSERT INTO prospectos_master 
+
+        query_master_upsert = """INSERT INTO prospectos_master
                    (empresa, identidad_empresa_hash, estado_identidad, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
-                    tamano_estimado, ubicacion_local, url_origen, fuente_descubrimiento, 
+                    tamano_estimado, ubicacion_local, url_origen, fuente_descubrimiento,
                     vacantes_activas, puestos_buscados, tamano_empresa, origen_detalles, created_at, updated_at)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                    ON DUPLICATE KEY UPDATE
@@ -754,73 +793,78 @@ def persistir_leads(leads):
                      vacantes_activas = GREATEST(vacantes_activas, VALUES(vacantes_activas)),
                      puestos_buscados = IF(VALUES(puestos_buscados) != 'N/A' AND VALUES(puestos_buscados) != '', VALUES(puestos_buscados), puestos_buscados),
                      updated_at = NOW()"""
-        
-        valores_master = [
-            (
-                l['empresa'],
-                l.get('identidad_empresa_hash'),
-                l.get('estado_identidad') or ('no_verificada' if es_nombre_puesto_no_verificado(l['empresa']) else 'parcial'),
-                l['giro_negocio'], l['director_nombre'], l['correo_corporativo'],
-                l['telefono_whatsapp'], l['telefono_fijo_oficina'], l['tamano_estimado'], l['ubicacion_local'],
-                l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'],
-                l['tamano_empresa'], l['origen_detalles']
-            )
-            for l in leads
-        ]
-        cursor.executemany(query_master, valores_master)
-        conexion.commit()
 
-        # 2. Recuperar IDs del master para asociarlos (por teléfono, identidad_empresa_hash o nombre)
-        todos_tels = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')] + [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
-        hashes_sin_tel = [l['identidad_empresa_hash'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina') and l.get('identidad_empresa_hash')]
-        empresas_sin_tel = [l['empresa'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina')]
-
-        phone_to_id = {}
-        if todos_tels:
-            format_strings = ','.join(['%s'] * len(todos_tels))
-            cursor.execute(f"SELECT id, telefono_whatsapp, telefono_fijo_oficina FROM prospectos_master WHERE telefono_whatsapp IN ({format_strings}) OR telefono_fijo_oficina IN ({format_strings})", tuple(todos_tels) + tuple(todos_tels))
-            for row in cursor.fetchall():
-                m_id, wat, fij = row
-                if wat: phone_to_id[wat] = m_id
-                if fij: phone_to_id[fij] = m_id
-
-        if hashes_sin_tel:
-            fmt_h = ','.join(['%s'] * len(hashes_sin_tel))
-            cursor.execute(f"SELECT id, identidad_empresa_hash FROM prospectos_master WHERE identidad_empresa_hash IN ({fmt_h})", tuple(hashes_sin_tel))
-            for row in cursor.fetchall():
-                phone_to_id[f"id_{row[1]}"] = row[0]
-
-        if empresas_sin_tel:
-            format_strings_emp = ','.join(['%s'] * len(empresas_sin_tel))
-            cursor.execute(f"SELECT id, LOWER(TRIM(empresa)) FROM prospectos_master WHERE empresa IN ({format_strings_emp})", tuple(empresas_sin_tel))
-            for row in cursor.fetchall():
-                m_id, emp_name = row
-                phone_to_id[f"no_phone_{emp_name}"] = m_id
-
-        # 3. Insertar/Actualizar en prospecto_organizacion y persistir señales/vacantes/evidencias
-        query_rel = """INSERT INTO prospecto_organizacion 
+        query_rel = """INSERT INTO prospecto_organizacion
                        (prospecto_id, organizacion_id, user_id, estado_contacto, priority, created_at, updated_at)
                        VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
                        ON DUPLICATE KEY UPDATE
                          updated_at = NOW()"""
-        
-        valores_rel = []
+
+        # Unidad de trabajo transaccional por empresa/lead (idempotente ante reintentos)
         for l in leads:
-            tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
-            if tel:
-                p_id = phone_to_id.get(tel)
-            elif l.get('identidad_empresa_hash'):
-                p_id = phone_to_id.get(f"id_{l['identidad_empresa_hash']}") or phone_to_id.get(f"no_phone_{l['empresa'].lower().strip()}")
-            else:
-                p_id = phone_to_id.get(f"no_phone_{l['empresa'].lower().strip()}")
+            if _hay_reinicio_comercial_activo():
+                errores_estructurados.append({
+                    "empresa": l.get('empresa'),
+                    "fase": "lock_mid_run",
+                    "error": "commercial_reset.lock detectado durante la corrida: escritura detenida."
+                })
+                break
 
-            if p_id:
-                # Persistir señales, vacantes y evidencias (Fase 1) incluso para empresas existentes
-                try:
-                    persistir_senal_y_evidencia(cursor, p_id, l)
-                except Exception as e_sig:
-                    print(f"[-] Advertencia al persistir señal/evidencia para master {p_id}: {e_sig}")
+            try:
+                estado_id = l.get('estado_identidad') or (
+                    'no_verificada' if es_nombre_puesto_no_verificado(l.get('empresa', '')) else 'parcial'
+                )
+                id_hash = l.get('identidad_empresa_hash')
+                tel_wa = l.get('telefono_whatsapp')
+                tel_fijo = l.get('telefono_fijo_oficina')
 
+                p_id = None
+                # 1. Resolver identidad verificable (teléfono o identidad_empresa_hash; NUNCA solo nombre)
+                if tel_wa:
+                    cursor.execute("SELECT id FROM prospectos_master WHERE telefono_whatsapp = %s LIMIT 1", (tel_wa,))
+                    row = cursor.fetchone()
+                    if row:
+                        p_id = row[0]
+                if not p_id and tel_fijo:
+                    cursor.execute("SELECT id FROM prospectos_master WHERE telefono_fijo_oficina = %s LIMIT 1", (tel_fijo,))
+                    row = cursor.fetchone()
+                    if row:
+                        p_id = row[0]
+                if not p_id and id_hash and estado_id != 'no_verificada':
+                    cursor.execute("SELECT id FROM prospectos_master WHERE identidad_empresa_hash = %s LIMIT 1", (id_hash,))
+                    row = cursor.fetchone()
+                    if row:
+                        p_id = row[0]
+
+                if p_id:
+                    cursor.execute("""
+                        UPDATE prospectos_master
+                        SET identidad_empresa_hash = COALESCE(identidad_empresa_hash, %s),
+                            vacantes_activas = GREATEST(vacantes_activas, %s),
+                            puestos_buscados = IF(%s != 'N/A' AND %s != '', %s, puestos_buscados),
+                            updated_at = NOW()
+                        WHERE id = %s
+                    """, (id_hash, l.get('vacantes_activas', 0), l.get('puestos_buscados', ''), l.get('puestos_buscados', ''), l.get('puestos_buscados', ''), p_id))
+                else:
+                    cursor.execute(query_master_upsert, (
+                        l['empresa'], id_hash, estado_id, l['giro_negocio'], l['director_nombre'],
+                        l['correo_corporativo'], tel_wa, tel_fijo, l['tamano_estimado'], l['ubicacion_local'],
+                        l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'],
+                        l['tamano_empresa'], l['origen_detalles']
+                    ))
+                    p_id = cursor.lastrowid
+                    if not p_id and tel_wa:
+                        cursor.execute("SELECT id FROM prospectos_master WHERE telefono_whatsapp = %s LIMIT 1", (tel_wa,))
+                        row = cursor.fetchone()
+                        p_id = row[0] if row else None
+
+                if not p_id:
+                    raise RuntimeError("No fue posible resolver el ID maestro de prospectos_master.")
+
+                # 2. Persistir señales, vacantes y evidencias dentro de la misma transacción
+                persistir_senal_y_evidencia(cursor, p_id, l)
+
+                # 3. Persistir relación comercial por organización
                 detalles = (l.get('origen_detalles') or '').lower()
                 prioridad = l.get('priority')
                 if not prioridad:
@@ -830,7 +874,8 @@ def persistir_leads(leads):
                         prioridad = 'bravo'
                     else:
                         prioridad = 'charlie'
-                valores_rel.append((
+
+                cursor.execute(query_rel, (
                     p_id,
                     l.get('organizacion_id'),
                     l.get('user_id'),
@@ -838,19 +883,44 @@ def persistir_leads(leads):
                     prioridad
                 ))
 
-        if valores_rel:
-            cursor.executemany(query_rel, valores_rel)
-        conexion.commit()
+                conexion.commit()
+                procesados_ok += 1
+            except Exception as e_unit:
+                conexion.rollback()
+                err_item = {
+                    "empresa": l.get('empresa'),
+                    "fase": "persistencia_unidad",
+                    "error": str(e_unit)
+                }
+                errores_estructurados.append(err_item)
+                print(f"[BD] [-] Rollback en unidad '{l.get('empresa')}': {e_unit}")
 
-        print(f"[BD] [+] ¡Registros inyectados al CRM de manera exitosa!")
+        if errores_estructurados:
+            print(f"[BD] [!] Persistencia completada con {len(errores_estructurados)} error(es); exitosos: {procesados_ok}/{total_encontrados}.")
+        else:
+            print(f"[BD] [+] {procesados_ok} unidades persistidas íntegramente.")
     except Error as e:
+        errores_estructurados.append({"empresa": None, "fase": "conexion_mysql", "error": str(e)})
         print(f"[BD] [-] Error MySQL: {e}")
     finally:
         if 'conexion' in locals() and conexion.is_connected():
             cursor.close()
             conexion.close()
-            
-    return total_encontrados, nuevos_count
+        if writer_lock_file:
+            if fcntl is not None:
+                fcntl.flock(writer_lock_file.fileno(), fcntl.LOCK_UN)
+            writer_lock_file.close()
+
+    return total_encontrados, min(nuevos_count, procesados_ok), errores_estructurados
+
+
+def persistir_leads_con_reporte(leads):
+    return _persistir_leads_impl(leads)
+
+
+def persistir_leads(leads):
+    total, nuevos, _ = _persistir_leads_impl(leads)
+    return total, nuevos
 
 if __name__ == "__main__":
     print("[*] Iniciando Extractor Google Maps de forma independiente...")

@@ -242,21 +242,23 @@ def _construir_estimaciones_separadas(emp):
 
 def _cargar_mapa_empresas_existentes():
     """
-    Carga empresas existentes para REUTILIZAR sus datos de contacto y evitar
-    gastar Google Places en empresas ya conocidas, SIN descartar nuevas vacantes.
+    Carga empresas existentes indexadas por identidad_empresa_hash verificable
+    (nunca solo por nombre) para reutilizar contacto sin descartar nuevas vacantes
+    ni fusionar homónimos o nombres de puesto.
     """
     mapa = {}
     try:
         conn = mysql.connector.connect(**DB_CONFIG)
         cur = conn.cursor(dictionary=True)
         cur.execute("""
-            SELECT id, LOWER(TRIM(empresa)) AS emp_key, telefono_whatsapp, telefono_fijo_oficina,
+            SELECT id, identidad_empresa_hash, estado_identidad, telefono_whatsapp, telefono_fijo_oficina,
                    correo_corporativo, url_origen, ubicacion_local
             FROM prospectos_master
-            WHERE empresa IS NOT NULL AND TRIM(empresa) != ''
+            WHERE identidad_empresa_hash IS NOT NULL
+              AND (estado_identidad IS NULL OR estado_identidad != 'no_verificada')
         """)
         for row in cur.fetchall():
-            mapa[row['emp_key']] = row
+            mapa[row['identidad_empresa_hash']] = row
         cur.close()
         conn.close()
     except Exception as e:
@@ -267,8 +269,8 @@ def _cargar_mapa_empresas_existentes():
 def motor_empleos_y_enriquecimiento(giro, ciudad):
     """
     Busca vacantes de Puestos Puente, conserva SIEMPRE las señales/vacantes aunque la
-    empresa ya exista o no tenga teléfono, reutiliza contacto previo si existe y
-    enriquece gratis antes de Google Places.
+    empresa ya exista o no tenga teléfono, reutiliza contacto previo solo por identidad
+    verificable y enriquece gratis antes de Google Places.
     """
     empresas_contratando = buscar_vacantes_web(giro, ciudad)
     leads_enriquecidos = []
@@ -276,8 +278,8 @@ def motor_empleos_y_enriquecimiento(giro, ciudad):
 
     for emp in empresas_contratando:
         nombre_empresa = emp['empresa']
-        emp_key = nombre_empresa.lower().strip()
-        existente = empresas_existentes.get(emp_key)
+        identidad_preliminar = generar_identidad_empresa(nombre_empresa, ciudad, '')
+        existente = empresas_existentes.get(identidad_preliminar) if identidad_preliminar else None
 
         telefono = None
         correo = 'N/A'
