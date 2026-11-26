@@ -4,6 +4,7 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 from unittest.mock import MagicMock, patch
 
 SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -329,6 +330,212 @@ class Phase1ExtractorTest(unittest.TestCase):
         count = conn.execute('SELECT COUNT(*) FROM evidencias_fuente').fetchone()[0]
         self.assertEqual(count, 1)
         conn.close()
+
+    def test_computrabajo_url_builder_and_geographic_validation(self):
+        url_qro = ee._construir_url_computrabajo('Auxiliar de compras', 'Querétaro')
+        self.assertEqual(url_qro, 'https://mx.computrabajo.com/trabajo-de-auxiliar-de-compras-en-queretaro')
+
+        ok_qro, _ = ee._ubicacion_compatible('Corregidora, Querétaro', 'Querétaro')
+        bad_cdmx, _ = ee._ubicacion_compatible('Cuauhtémoc, Ciudad de México', 'Querétaro')
+        bad_edomex, _ = ee._ubicacion_compatible('Naucalpan de Juárez, Estado de México', 'Querétaro')
+        ok_override, _ = ee._ubicacion_compatible('Cuauhtémoc, Ciudad de México', 'Querétaro', permitir_otra_region=True)
+
+        self.assertTrue(ok_qro)
+        self.assertFalse(bad_cdmx)
+        self.assertFalse(bad_edomex)
+        self.assertTrue(ok_override)
+
+    def test_structured_json_ld_extraction_and_absent_description_semantics(self):
+        html_json_ld = """
+        <html><head>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org/",
+          "@graph": [{
+            "@type": "JobPosting",
+            "title": "Auxiliar de compras",
+            "datePosted": "2026-11-25",
+            "description": "<p>Funciones: Captura de folios y reportes diarios en Excel avanzado y tablas dinámicas.</p><p>Requisitos: Uso de SAP y conciliación de facturas.</p>",
+            "jobLocation": {"@type": "Place", "address": {"addressLocality": "El Marqués", "addressRegion": "Querétaro"}},
+            "baseSalary": {"@type": "MonetaryAmount", "value": {"minValue": 16000, "maxValue": 19000, "unitText": "MONTH"}},
+            "hiringOrganization": {"@type": "Organization", "name": "Industrias Marqués SA"}
+          }]
+        }
+        </script>
+        </head><body><div class="box_detail">Ya aplicaste a esta oferta</div></body></html>
+        """
+        class _MiniNode:
+            def __init__(self, text='', raw_html=''):
+                self.string = text
+                self._text = text
+                self._raw = raw_html
+            def get_text(self, sep=' ', strip=False):
+                import re
+                cleaned = re.sub(r'<[^>]+>', sep, self._raw or self._text)
+                cleaned = re.sub(r'\s+', ' ', cleaned)
+                return cleaned.strip() if strip else cleaned
+
+        class _MiniSoup:
+            def __init__(self, html_str, parser='html.parser'):
+                self._html = html_str
+            def find_all(self, tag, type=None):
+                import re
+                if tag == 'script' and type == 'application/ld+json':
+                    matches = re.findall(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', self._html, re.S | re.I)
+                    return [_MiniNode(text=m) for m in matches]
+                return []
+            def select(self, sel):
+                return []
+            def get_text(self, sep=' ', strip=False):
+                return _MiniNode(raw_html=self._html).get_text(sep, strip)
+
+        fake_resp = mock.MagicMock(status_code=200, text=html_json_ld)
+        soup_patch = mock.patch('extractor_empleos.BeautifulSoup', _MiniSoup) if isinstance(ee.BeautifulSoup, MagicMock) else mock.MagicMock()
+        with mock.patch('extractor_empleos.requests.get', return_value=fake_resp), soup_patch:
+            det = ee._obtener_detalle_vacante('/ofertas-de-trabajo/oferta-demo-ABCDEF1234567890')
+
+        self.assertEqual(det['calidad_extraccion'], 'completa')
+        self.assertEqual(det['fuente_detalle'], 'json_ld')
+        self.assertFalse(det['descripcion_ausente'])
+        self.assertEqual(det['ubicacion_vacante'], 'El Marqués, Querétaro')
+        self.assertEqual(det['fecha_publicacion'], '2026-11-25')
+        self.assertEqual(det['salario_min_mxn'], 16000)
+        self.assertEqual(det['salario_max_mxn'], 19000)
+        self.assertEqual(det['salario_periodicidad'], 'mensual')
+
+        viable, _, dolores, erps = ee._analizar_vacante('Auxiliar de compras', det['texto'], det['calidad_extraccion'], det['descripcion_ausente'])
+        self.assertTrue(viable)
+        self.assertIn('excel avanzado', dolores)
+        self.assertIn('SAP', erps)
+
+        # Descripción ausente -> no se interpreta como ausencia real de actividades manuales
+        with mock.patch('extractor_empleos.requests.get', side_effect=RuntimeError('timeout')):
+            det_ausente = ee._obtener_detalle_vacante('/ofertas-de-trabajo/sin-detalle', card_text='Auxiliar de compras Querétaro')
+        self.assertEqual(det_ausente['calidad_extraccion'], 'parcial')
+        self.assertTrue(det_ausente['descripcion_ausente'])
+        v2, motivo2, d2, e2 = ee._analizar_vacante('Auxiliar de compras', det_ausente['texto'], det_ausente['calidad_extraccion'], det_ausente['descripcion_ausente'])
+        self.assertTrue(v2)
+        self.assertIn('pendiente de diagnóstico', motivo2)
+        self.assertEqual(d2, [])
+
+    def test_intermediary_classification_does_not_discard_agencies(self):
+        self.assertEqual(ee._clasificar_empleador('ManpowerGroup'), 'agencia_reclutamiento')
+        self.assertEqual(ee._clasificar_empleador('Importante empresa del sector'), 'empleador_final_desconocido')
+        self.assertEqual(ee._clasificar_empleador('Logística Industrial Bajío SA'), 'empleador_directo')
+
+    def test_in_run_enrichment_cache_exhausted_places_and_multi_vacancy_persistence(self):
+        vacantes_mock = [
+            {
+                'empresa': 'ManpowerGroup',
+                'puesto': 'Analista Comercial',
+                'puesto_puente_categoria': 'Analista de cobranza',
+                'ciudad': 'Querétaro',
+                'ubicacion_vacante': 'Querétaro, Querétaro',
+                'external_id': 'EXT1',
+                'portal': 'computrabajo',
+                'salario_min_mxn': 18000,
+                'salario_max_mxn': 18000,
+                'salario_periodicidad': 'mensual',
+                'dolores': ['excel avanzado'],
+                'erps': ['SAP'],
+                'funciones': [],
+                'requisitos': [],
+                'calidad_extraccion': 'completa',
+                'fuente_detalle': 'json_ld',
+                'descripcion_ausente': False,
+                'tipo_empleador': 'agencia_reclutamiento',
+                'descripcion_disponible': 'Excel avanzado y SAP',
+                'evidencia_textual': 'Excel avanzado y SAP',
+                'url_vacante': 'https://mx.computrabajo.com/ofertas/1',
+                'publicada_en': '2026-11-26',
+            },
+            {
+                'empresa': 'ManpowerGroup',
+                'puesto': 'Analista Administrativo',
+                'puesto_puente_categoria': 'Analista de cobranza',
+                'ciudad': 'Querétaro',
+                'ubicacion_vacante': 'Querétaro, Querétaro',
+                'external_id': 'EXT2',
+                'portal': 'computrabajo',
+                'salario_min_mxn': None,
+                'salario_max_mxn': None,
+                'salario_periodicidad': 'desconocida',
+                'dolores': [],
+                'erps': [],
+                'funciones': [],
+                'requisitos': [],
+                'calidad_extraccion': 'parcial',
+                'fuente_detalle': 'tarjeta',
+                'descripcion_ausente': True,
+                'tipo_empleador': 'agencia_reclutamiento',
+                'descripcion_disponible': 'Tarjeta',
+                'evidencia_textual': 'Tarjeta',
+                'url_vacante': 'https://mx.computrabajo.com/ofertas/2',
+                'publicada_en': None,
+            },
+            {
+                'empresa': 'Empresa Sin Teléfono QRO',
+                'puesto': 'Auxiliar de compras',
+                'puesto_puente_categoria': 'Auxiliar de compras',
+                'ciudad': 'Querétaro',
+                'ubicacion_vacante': 'Corregidora, Querétaro',
+                'external_id': 'EXT3',
+                'portal': 'computrabajo',
+                'salario_min_mxn': 12000,
+                'salario_max_mxn': 14000,
+                'salario_periodicidad': 'mensual',
+                'dolores': ['reportes diarios'],
+                'erps': [],
+                'funciones': [],
+                'requisitos': [],
+                'calidad_extraccion': 'completa',
+                'fuente_detalle': 'html_detalle',
+                'descripcion_ausente': False,
+                'tipo_empleador': 'empleador_directo',
+                'descripcion_disponible': 'Reportes diarios',
+                'evidencia_textual': 'Reportes diarios',
+                'url_vacante': 'https://mx.computrabajo.com/ofertas/3',
+                'publicada_en': None,
+            },
+        ]
+
+        # Simular 1 llamada Places exitosa para ManpowerGroup y cuota agotada ([]) para la segunda empresa
+        places_side_effect = [
+            ([{'formatted_phone_number': '442 111 2233', 'website': 'https://manpower.com.mx', 'formatted_address': 'Querétaro, Qro.'}], None),
+            ([], None),
+        ]
+        with mock.patch('extractor_empleos.buscar_vacantes_web', return_value=vacantes_mock), \
+             mock.patch('extractor_empleos._cargar_mapa_empresas_existentes', return_value={'por_hash': {}, 'por_nombre': {}}), \
+             mock.patch('extractor_empleos.enriquecer_gratis_primero', return_value={'telefono': None, 'correo': 'N/A', 'web': 'N/A'}), \
+             mock.patch('extractor_empleos.obtener_datos_places', side_effect=places_side_effect) as mock_places:
+            leads = ee.motor_empleos_y_enriquecimiento('distribuidores mayoristas', 'Querétaro')
+
+        # 1) ManpowerGroup se enriqueció UNA sola vez (2 llamadas Places totales: 1 ManpowerGroup + 1 Empresa Sin Teléfono)
+        self.assertEqual(mock_places.call_count, 2)
+        # 2) Se conservan las 3 vacantes (2 de ManpowerGroup con mismo hash/teléfono + 1 sin teléfono)
+        self.assertEqual(len(leads), 3)
+        self.assertEqual(leads[0]['identidad_empresa_hash'], leads[1]['identidad_empresa_hash'])
+        self.assertEqual(leads[0]['telefono_whatsapp'], '442 111 2233')
+        self.assertEqual(leads[1]['telefono_whatsapp'], '442 111 2233')
+        self.assertIsNone(leads[2]['telefono_whatsapp'])
+
+        # 3) persistir_leads_con_reporte NO aplasta la segunda vacante de la misma empresa
+        fake_cursor = mock.MagicMock()
+        fake_cursor.fetchone.return_value = (101,)
+        fake_cursor.lastrowid = 101
+        fake_conn = mock.MagicMock()
+        fake_conn.cursor.return_value = fake_cursor
+
+        with mock.patch('extractor_inteligente._hay_reinicio_comercial_activo', return_value=False), \
+             mock.patch('extractor_inteligente.enriquecer_con_mexicopymes', return_value={}), \
+             mock.patch('extractor_inteligente.escanear_sitio_web_oficial', return_value={}), \
+             mock.patch('extractor_inteligente.mysql.connector.connect', return_value=fake_conn):
+            total, nuevos, errores = ei.persistir_leads_con_reporte(leads)
+
+        self.assertEqual(total, 3)
+        self.assertEqual(nuevos, 3)
+        self.assertEqual(errores, [])
+        self.assertEqual(fake_conn.commit.call_count, 3)
 
 
 if __name__ == '__main__':

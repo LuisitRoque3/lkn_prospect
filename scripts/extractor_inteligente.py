@@ -618,21 +618,34 @@ def _persistir_leads_impl(leads):
                 else:
                     l['telefono_whatsapp'] = digits[:10]
 
-    # Deduplicar en memoria tras la normalización (usar teléfono o identidad empresarial verificable)
+    # Deduplicar en memoria tras la normalización diferenciando empresa vs. vacante/señal
     leads_dict = {}
     for idx, l in enumerate(leads):
-        l['identidad_empresa_hash'] = generar_identidad_empresa(
-            l.get('empresa', ''),
-            l.get('ubicacion_local', ''),
-            l.get('url_origen', '')
-        )
+        if not l.get('identidad_empresa_hash'):
+            l['identidad_empresa_hash'] = generar_identidad_empresa(
+                l.get('empresa', ''),
+                l.get('ubicacion_local', ''),
+                l.get('url_origen', '')
+            )
         tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
         if tel:
-            key = tel
+            company_key = tel
         elif l['identidad_empresa_hash']:
-            key = f"id_{l['identidad_empresa_hash']}"
+            company_key = f"id_{l['identidad_empresa_hash']}"
         else:
-            key = f"unverified_{idx}"
+            company_key = f"unverified_{idx}"
+
+        sen_est = l.get('senal_estructurada') or {}
+        vac = sen_est.get('vacante') or {}
+        vac_disc = vac.get('hash_dedup') or vac.get('external_id') or vac.get('url_original') or vac.get('titulo_puesto')
+        sen_disc = sen_est.get('hash_dedup') or sen_est.get('titulo')
+        if vac_disc:
+            key = f"{company_key}::vac::{vac_disc}"
+        elif sen_disc:
+            key = f"{company_key}::sen::{sen_disc}"
+        else:
+            key = company_key
+
         if key in leads_dict:
             if (l.get('correo_corporativo') and l['correo_corporativo'] != 'N/A') and (not leads_dict[key].get('correo_corporativo') or leads_dict[key]['correo_corporativo'] == 'N/A'):
                 leads_dict[key] = l
