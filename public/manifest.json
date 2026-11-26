@@ -1,11 +1,11 @@
 {
-  "name": "Locknode CRM",
-  "short_name": "Locknode CRM",
-  "description": "Gestiona tu prospección corporativa y local de forma rápida y sencilla.",
+  "name": "LockNode Intelligence",
+  "short_name": "LockNode",
+  "description": "Plataforma de inteligencia comercial B2B basada en señales empresariales.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fdfaf6",
-  "theme_color": "#a3583d",
+  "background_color": "#F5F3EE",
+  "theme_color": "#344B40",
   "orientation": "portrait",
   "icons": [
     {
