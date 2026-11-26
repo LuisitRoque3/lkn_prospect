@@ -194,7 +194,11 @@ return new class extends Migration
 
         if (Schema::hasTable('prospecto_organizacion')) {
             if ($this->indexExists('prospecto_organizacion', 'po_org_created_at_idx')) {
-                Schema::table('prospecto_organizacion', fn (Blueprint $t) => $t->dropIndex('po_org_created_at_idx'));
+                try {
+                    Schema::table('prospecto_organizacion', fn (Blueprint $t) => $t->dropIndex('po_org_created_at_idx'));
+                } catch (\Throwable $e) {
+                    // En MySQL 8.4 puede ser requerido por la FK de organizacion_id si no existe índice individual
+                }
             }
             if (Schema::hasColumn('prospecto_organizacion', 'open_count')) {
                 Schema::table('prospecto_organizacion', fn (Blueprint $t) => $t->dropColumn('open_count'));
@@ -203,7 +207,11 @@ return new class extends Migration
 
         if (Schema::hasTable('historial_extracciones')) {
             if ($this->indexExists('historial_extracciones', 'hist_org_created_at_idx')) {
-                Schema::table('historial_extracciones', fn (Blueprint $t) => $t->dropIndex('hist_org_created_at_idx'));
+                try {
+                    Schema::table('historial_extracciones', fn (Blueprint $t) => $t->dropIndex('hist_org_created_at_idx'));
+                } catch (\Throwable $e) {
+                    // Requerido por FK de organizacion_id en MySQL
+                }
             }
         }
     }

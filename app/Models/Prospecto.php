@@ -54,13 +54,23 @@ class Prospecto extends Model
         return $this->belongsTo(Organizacion::class, 'organizacion_id');
     }
 
+    public function senales()
+    {
+        return $this->hasMany(SenalComercial::class, 'prospecto_id', 'prospecto_id');
+    }
+
+    public function oportunidades()
+    {
+        return $this->hasMany(Oportunidad::class, 'prospecto_organizacion_id', 'id');
+    }
+
     // --- REESCRITURA DE GUARDADO PARA LA VISTA COMPUESTA (SELECT DE LECTURA) ---
 
     public function save(array $options = [])
     {
         // Campos que pertenecen a la tabla maestra (prospectos_master)
         $masterFields = [
-            'empresa', 'identidad_empresa_hash', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
+            'empresa', 'identidad_empresa_hash', 'estado_identidad', 'director_nombre', 'correo_corporativo', 'telefono_whatsapp', 'telefono_fijo_oficina',
             'tiene_whatsapp', 'fuente_descubrimiento', 'vacantes_activas', 'puestos_buscados',
             'tamano_empresa', 'origen_detalles', 'tamano_estimado', 'ubicacion_local',
             'url_origen', 'giro_negocio'

@@ -11,6 +11,7 @@ return new class extends Migration
      */
     public function up(): void
     {
+        \Illuminate\Support\Facades\DB::statement('DROP VIEW IF EXISTS prospectos_scrapping');
         Schema::create('prospectos_scrapping', function (Blueprint $table) {
             $table->id();
             $table->string('empresa')->nullable();
