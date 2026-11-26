@@ -5,9 +5,11 @@ namespace App\Livewire;
 use App\Models\Contacto;
 use App\Models\EvidenciaFuente;
 use App\Models\Oportunidad;
+use App\Models\OrganizacionSenalValoracion;
 use App\Models\Prospecto;
 use App\Models\ProspectoMaster;
 use App\Models\SenalComercial;
+use App\Models\SupresionContacto;
 use App\Models\Vacante;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -195,6 +197,9 @@ class ExpedienteEmpresa extends Component
     public function actualizarVigenciaSenal(int $senalId, string $estado): void
     {
         $this->assertAccountAuthorized();
+        if (!Auth::user()->is_admin) {
+            abort(403, 'Solo procesos autorizados o administradores pueden modificar la vigencia global de un hecho.');
+        }
         if (!in_array($estado, SenalComercial::ESTADOS_VIGENCIA, true)) {
             return;
         }
@@ -203,6 +208,52 @@ class ExpedienteEmpresa extends Component
         if ($senal->vacante) {
             $senal->vacante->update(['vigencia_estado' => $estado]);
         }
+    }
+
+    public function actualizarValoracionSenal(int $senalId, string $estadoEvaluacion, string $relevancia = 'media', ?string $nota = null): void
+    {
+        $this->assertAccountAuthorized();
+        if (!in_array($estadoEvaluacion, OrganizacionSenalValoracion::ESTADOS_EVALUACION, true)) {
+            return;
+        }
+        if (!in_array($relevancia, OrganizacionSenalValoracion::RELEVANCIAS, true)) {
+            return;
+        }
+        $senal = SenalComercial::where('prospecto_id', $this->prospectoId)->findOrFail($senalId);
+
+        OrganizacionSenalValoracion::updateOrCreate(
+            [
+                'organizacion_id' => $this->organizacionId,
+                'senal_id' => $senal->id,
+            ],
+            [
+                'user_id' => Auth::id(),
+                'estado_evaluacion' => $estadoEvaluacion,
+                'relevancia' => $relevancia,
+                'nota_privada' => $nota !== null ? trim($nota) : null,
+            ]
+        );
+    }
+
+    public function registrarNoContactar(string $motivo = ''): void
+    {
+        $this->assertAccountAuthorized();
+        $empresa = ProspectoMaster::findOrFail($this->prospectoId);
+
+        SupresionContacto::create([
+            'organizacion_id' => $this->organizacionId,
+            'prospecto_id' => $this->prospectoId,
+            'tipo_restriccion' => SupresionContacto::TIPO_NO_CONTACTAR,
+            'telefono_normalizado' => SupresionContacto::normalizarTelefono($empresa->telefono_whatsapp),
+            'correo_normalizado' => SupresionContacto::normalizarCorreo($empresa->correo_corporativo),
+            'identidad_empresa_hash' => $empresa->identidad_empresa_hash,
+            'procedencia' => 'crm_manual',
+            'motivo' => trim($motivo) ?: 'Solicitud expresa de no contacto',
+            'user_id' => Auth::id(),
+            'registrada_en' => now(),
+        ]);
+
+        session()->flash('message', 'Restricción permanente de no contacto registrada para tu organización.');
     }
 
     public function registrarContacto(): void

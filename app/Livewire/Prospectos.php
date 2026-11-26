@@ -6,6 +6,7 @@ use Livewire\Component;
 use Livewire\WithPagination;
 use App\Models\Prospecto;
 use App\Models\PlantillaWhatsapp;
+use App\Models\SupresionContacto;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Auth;
@@ -301,7 +302,23 @@ class Prospectos extends Component
 
     public function openWhatsappModal($id)
     {
-        $this->selectedProspectForWhatsapp = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->findOrFail($id);
+        $prospecto = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->findOrFail($id);
+
+        if ($prospecto->organizacion_id) {
+            $bloqueo = SupresionContacto::buscarBloqueoExpreso(
+                (int) $prospecto->organizacion_id,
+                $prospecto->telefono_whatsapp,
+                $prospecto->correo_corporativo,
+                $prospecto->identidad_empresa_hash ?? null,
+                (int) $prospecto->prospecto_id
+            );
+            if ($bloqueo) {
+                session()->flash('error', 'Contacto bloqueado por solicitud expresa de no contacto: ' . ($bloqueo->motivo ?: 'Restricción activa'));
+                return;
+            }
+        }
+
+        $this->selectedProspectForWhatsapp = $prospecto;
         $this->whatsappMessage = '';
         $this->selectedTemplate = null;
         $this->showWhatsappModal = true;
@@ -468,6 +485,20 @@ class Prospectos extends Component
     public function sendColdEmail($id)
     {
         $prospecto = Prospecto::whereIn('organizacion_id', $this->getUserOrgIds())->find($id);
+        if ($prospecto && $prospecto->organizacion_id) {
+            $bloqueo = SupresionContacto::buscarBloqueoExpreso(
+                (int) $prospecto->organizacion_id,
+                $prospecto->telefono_whatsapp,
+                $prospecto->correo_corporativo,
+                $prospecto->identidad_empresa_hash ?? null,
+                (int) $prospecto->prospecto_id
+            );
+            if ($bloqueo) {
+                session()->flash('error', 'Envío bloqueado por solicitud expresa de no contacto: ' . ($bloqueo->motivo ?: 'Restricción activa'));
+                return;
+            }
+        }
+
         if ($prospecto && $prospecto->correo_corporativo) {
             // Generar UUID si es un prospecto viejo que no lo tiene
             if (!$prospecto->tracking_uuid) {
