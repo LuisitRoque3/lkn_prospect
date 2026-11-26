@@ -537,6 +537,81 @@ class Phase1ExtractorTest(unittest.TestCase):
         self.assertEqual(errores, [])
         self.assertEqual(fake_conn.commit.call_count, 3)
 
+    def test_mexicopymes_rejects_unrelated_profile_and_shared_phone_does_not_merge_companies(self):
+        # 1. MexicoPymes devuelve un enlace genérico no coincidente -> debe descartarse (no devolver teléfono ajeno)
+        self.assertFalse(ei._coincidencia_empresa_mexicopymes('CREMERIAS FORASTERO', 'SERVICIO DE TRANSPORTE SIN NOMBRE'))
+        self.assertTrue(ei._coincidencia_empresa_mexicopymes('CREMERIAS FORASTERO', 'CREMERIAS FORASTERO SA DE CV'))
+
+        # 2. Teléfono compartido entre dos empresas distintas: no fusiona identidades,
+        # no lo habilita como contacto confirmado y conserva ambas empresas y vacantes.
+        leads_compartido = [
+            {
+                'empresa': 'Cremerías Forastero SA',
+                'ubicacion_local': 'Querétaro',
+                'telefono_whatsapp': '524499969232',
+                'correo_corporativo': 'N/A',
+                'url_origen': 'N/A',
+                'giro_negocio': 'Alimentos',
+                'director_nombre': 'Jefe de Área',
+                'tamano_estimado': 'Mediana',
+                'fuente_descubrimiento': 'empleo',
+                'vacantes_activas': 1,
+                'puestos_buscados': 'Auxiliar de compras',
+                'tamano_empresa': 'Contratando',
+                'origen_detalles': 'Vacante 1',
+                'senal_estructurada': {
+                    'tipo': 'vacante_puesto_puente',
+                    'titulo': 'Vacante: Auxiliar de compras',
+                    'inferencias_extractor': {},
+                    'vacante': {'portal': 'computrabajo', 'external_id': 'V1', 'titulo_puesto': 'Auxiliar de compras'},
+                    'evidencia': {'fuente': 'computrabajo', 'categoria_dato': 'hecho_publicado', 'evidencia_textual': 'V1'},
+                },
+            },
+            {
+                'empresa': 'Biotecnología Pecuaria SA',
+                'ubicacion_local': 'Querétaro',
+                'telefono_whatsapp': '524499969232',
+                'correo_corporativo': 'N/A',
+                'url_origen': 'N/A',
+                'giro_negocio': 'Agroindustria',
+                'director_nombre': 'Jefe de Área',
+                'tamano_estimado': 'Mediana',
+                'fuente_descubrimiento': 'empleo',
+                'vacantes_activas': 1,
+                'puestos_buscados': 'Auxiliar de compras',
+                'tamano_empresa': 'Contratando',
+                'origen_detalles': 'Vacante 2',
+                'senal_estructurada': {
+                    'tipo': 'vacante_puesto_puente',
+                    'titulo': 'Vacante: Auxiliar de compras',
+                    'inferencias_extractor': {},
+                    'vacante': {'portal': 'computrabajo', 'external_id': 'V2', 'titulo_puesto': 'Auxiliar de compras'},
+                    'evidencia': {'fuente': 'computrabajo', 'categoria_dato': 'hecho_publicado', 'evidencia_textual': 'V2'},
+                },
+            },
+        ]
+
+        fake_cursor = MagicMock()
+        fake_cursor.fetchone.return_value = None
+        fake_cursor.lastrowid = 201
+        fake_conn = MagicMock()
+        fake_conn.cursor.return_value = fake_cursor
+
+        with patch('extractor_inteligente._hay_reinicio_comercial_activo', return_value=False), \
+             patch('extractor_inteligente.enriquecer_con_mexicopymes', return_value={}), \
+             patch('extractor_inteligente.escanear_sitio_web_oficial', return_value={}), \
+             patch('extractor_inteligente.mysql.connector.connect', return_value=fake_conn):
+            total, nuevos, errores = ei.persistir_leads_con_reporte(leads_compartido)
+
+        self.assertEqual(total, 2)
+        self.assertEqual(nuevos, 2)
+        self.assertEqual(errores, [])
+        self.assertIsNone(leads_compartido[0]['telefono_whatsapp'])
+        self.assertIsNone(leads_compartido[1]['telefono_whatsapp'])
+        self.assertFalse(leads_compartido[0]['contacto_verificado'])
+        self.assertFalse(leads_compartido[1]['contacto_verificado'])
+        self.assertNotEqual(leads_compartido[0]['identidad_empresa_hash'], leads_compartido[1]['identidad_empresa_hash'])
+
 
 if __name__ == '__main__':
     unittest.main()

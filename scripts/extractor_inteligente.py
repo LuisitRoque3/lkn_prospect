@@ -399,9 +399,30 @@ def motor_google_places(giro, ubicacion):
     print(f"[GOOGLE MAPS] Encontró {len(empresas_google)} empresas con número telefónico en total ({paginas_leidas} páginas).")
     return empresas_google
 
+def _tokens_empresa_significativos(nombre):
+    """Extrae tokens significativos de una razón social removiendo sufijos legales comunes."""
+    import unicodedata
+    norm = unicodedata.normalize("NFKD", str(nombre or "")).encode("ascii", "ignore").decode("ascii").lower()
+    norm = re.sub(r"[^a-z0-9\s]", " ", norm)
+    stopwords = {"sa", "cv", "de", "s", "rl", "sapi", "sc", "ac", "del", "la", "el", "los", "las", "y", "en", "mx", "mexico"}
+    return [t for t in norm.split() if len(t) > 1 and t not in stopwords]
+
+
+def _coincidencia_empresa_mexicopymes(nombre_buscado, texto_candidato):
+    """Valida que el enlace o título del perfil en MexicoPymes corresponda realmente a la empresa consultada."""
+    tokens_buscados = _tokens_empresa_significativos(nombre_buscado)
+    tokens_cand = set(_tokens_empresa_significativos(texto_candidato))
+    if not tokens_buscados or not tokens_cand:
+        return False
+    coincidencias = sum(1 for t in tokens_buscados if t in tokens_cand)
+    ratio = coincidencias / len(tokens_buscados)
+    return coincidencias >= 1 and ratio >= 0.7
+
+
 def enriquecer_con_mexicopymes(nombre, ubicacion):
     """
-    Busca una empresa en mexicopymes.com y obtiene teléfono, email y sitio web adicionales de forma directa.
+    Busca una empresa en mexicopymes.com y obtiene teléfono, email y sitio web adicionales
+    validando estrictamente que el perfil encontrado corresponda a la empresa consultada.
     """
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -416,11 +437,15 @@ def enriquecer_con_mexicopymes(nombre, ubicacion):
             
         soup = BeautifulSoup(res.text, 'html.parser')
         
-        # Encontrar el primer enlace que tenga '/info/'
+        # Buscar un enlace '/info/' cuyo texto o slug coincida realmente con la empresa buscada
         profile_url = None
         for link in soup.find_all('a', href=True):
             href = link['href']
-            if "/info/" in href:
+            if "/info/" not in href:
+                continue
+            link_text = link.get_text(" ", strip=True)
+            slug_text = href.split("/info/")[-1].replace("-", " ")
+            if _coincidencia_empresa_mexicopymes(nombre, f"{link_text} {slug_text}"):
                 profile_url = href
                 break
                 
@@ -436,11 +461,15 @@ def enriquecer_con_mexicopymes(nombre, ubicacion):
         if not n_id or len(n_id) < 5:
             return {}
             
-        # 2. Consultar la página del perfil para el Sitio Web
+        # 2. Consultar la página del perfil y confirmar identidad del registro antes del AJAX
         res_profile = requests.get(profile_url, headers=headers, timeout=10)
         web = "N/A"
         if res_profile.status_code == 200:
             soup_profile = BeautifulSoup(res_profile.text, 'html.parser')
+            h1 = soup_profile.find('h1')
+            titulo_perfil = h1.get_text(" ", strip=True) if h1 else ""
+            if titulo_perfil and not _coincidencia_empresa_mexicopymes(nombre, titulo_perfil):
+                return {}
             for link in soup_profile.find_all('a', href=True):
                 href = link['href']
                 if "http" in href and "mexicopymes.com" not in href and "google.com" not in href and "waze.com" not in href and "facebook.com" not in href and "instagram.com" not in href and "linkedin.com" not in href:
@@ -617,6 +646,33 @@ def _persistir_leads_impl(leads):
                     l['telefono_whatsapp'] = digits[:12]
                 else:
                     l['telefono_whatsapp'] = digits[:10]
+
+    # Detectar teléfonos compartidos entre empresas distintas en la misma corrida:
+    # si un teléfono aparece en >1 razón social distinta, marcarlo como no verificado,
+    # no fusionar por él ni habilitarlo como contacto comercial confirmado.
+    tel_a_empresas = {}
+    for l in leads:
+        tel_norm = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+        if not tel_norm:
+            continue
+        tokens = tuple(sorted(set(_tokens_empresa_significativos(l.get('empresa', '')))))
+        if tokens:
+            tel_a_empresas.setdefault(tel_norm, set()).add(tokens)
+
+    telefonos_compartidos = {t for t, emps in tel_a_empresas.items() if len(emps) > 1}
+    if telefonos_compartidos:
+        for l in leads:
+            tel_norm = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+            if tel_norm in telefonos_compartidos:
+                l['telefono_no_verificado'] = tel_norm
+                l['contacto_verificado'] = False
+                l['telefono_whatsapp'] = None
+                l['telefono_fijo_oficina'] = None
+                if l.get('url_origen') in (None, '', 'N/A'):
+                    l['estado_identidad'] = 'parcial'
+                sen_est = l.get('senal_estructurada') or {}
+                if isinstance(sen_est.get('inferencias_extractor'), dict):
+                    sen_est['inferencias_extractor']['contacto_no_verificado_motivo'] = 'telefono_compartido_entre_empresas'
 
     # Deduplicar en memoria tras la normalización diferenciando empresa vs. vacante/señal
     leads_dict = {}
