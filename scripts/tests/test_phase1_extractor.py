@@ -227,6 +227,109 @@ class Phase1ExtractorTest(unittest.TestCase):
         # Nombre de puesto provisional -> identidad None (no verificada, nunca se fusiona)
         self.assertIsNone(ei.generar_identidad_empresa('Coordinador Logístico', 'Monterrey', 'N/A'))
 
+    def test_deduplicar_leads_corrida_preserves_multiple_distinct_vacancies_for_same_company(self):
+        lead_vac_1 = {
+            'empresa': 'Transportes del Altiplano SA',
+            'telefono_whatsapp': '524421112233',
+            'ubicacion_local': 'Querétaro',
+            'senal_estructurada': {
+                'tipo': 'vacante_puesto_puente',
+                'titulo': 'Vacante: Controlador de inventarios',
+                'vacante': {
+                    'portal': 'computrabajo',
+                    'external_id': 'ext-vac-1',
+                    'titulo_puesto': 'Controlador de inventarios',
+                },
+            },
+        }
+        lead_vac_2 = {
+            'empresa': 'Transportes del Altiplano SA',
+            'telefono_whatsapp': '524421112233',
+            'ubicacion_local': 'Querétaro',
+            'senal_estructurada': {
+                'tipo': 'vacante_puesto_puente',
+                'titulo': 'Vacante: Auxiliar de compras',
+                'vacante': {
+                    'portal': 'computrabajo',
+                    'external_id': 'ext-vac-2',
+                    'titulo_puesto': 'Auxiliar de compras',
+                },
+            },
+        }
+        lead_vac_1_dup = dict(lead_vac_1)
+
+        resultado = orq.deduplicar_leads_corrida([lead_vac_1, lead_vac_2, lead_vac_1_dup])
+        self.assertEqual(len(resultado), 2)
+        puestos = {r['senal_estructurada']['vacante']['titulo_puesto'] for r in resultado}
+        self.assertEqual(puestos, {'Controlador de inventarios', 'Auxiliar de compras'})
+
+    def test_evidencia_insert_ignore_is_idempotent_under_concurrent_writes(self):
+        import sqlite3
+        import threading
+
+        conn = sqlite3.connect(':memory:', check_same_thread=False)
+        conn.execute("""
+            CREATE TABLE evidencias_fuente (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prospecto_id INTEGER NOT NULL,
+                senal_id INTEGER NOT NULL,
+                hash_contenido TEXT NOT NULL,
+                UNIQUE(prospecto_id, senal_id, hash_contenido)
+            )
+        """)
+        lock = threading.Lock()
+        executed_sql = []
+
+        class ConcurrentCursor:
+            def __init__(self):
+                self.lastrowid = 1
+
+            def execute(self, sql, params=None):
+                executed_sql.append(sql)
+                if 'INSERT IGNORE INTO evidencias_fuente' in sql:
+                    with lock:
+                        conn.execute(
+                            'INSERT OR IGNORE INTO evidencias_fuente (prospecto_id, senal_id, hash_contenido) VALUES (?, ?, ?)',
+                            (params[0], params[1], params[8]),
+                        )
+                        conn.commit()
+
+            def fetchone(self):
+                return (1,)
+
+        lead = {
+            'ubicacion_local': 'Querétaro',
+            'senal_estructurada': {
+                'tipo': 'vacante_puesto_puente',
+                'titulo': 'Vacante Concurrente',
+                'evidencia': {
+                    'fuente': 'computrabajo',
+                    'categoria_dato': 'hecho_publicado',
+                    'url_origen': 'https://example.test/v1',
+                    'evidencia_textual': 'Mismo contenido concurrente',
+                },
+            },
+        }
+
+        errors = []
+        def worker():
+            try:
+                ei.persistir_senal_y_evidencia(ConcurrentCursor(), 10, lead)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+        self.assertTrue(any('INSERT IGNORE INTO evidencias_fuente' in s for s in executed_sql))
+        count = conn.execute('SELECT COUNT(*) FROM evidencias_fuente').fetchone()[0]
+        self.assertEqual(count, 1)
+        conn.close()
+
 
 if __name__ == '__main__':
     unittest.main()

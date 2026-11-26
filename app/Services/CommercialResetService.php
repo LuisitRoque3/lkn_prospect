@@ -311,10 +311,40 @@ class CommercialResetService
             $origRel = DB::table('prospecto_organizacion')->count();
             $origHist = DB::table('historial_extracciones')->count();
 
-            // 1. Clonar tablas a archivo histórico
+            // 1. Clonar tablas base a archivo histórico
             $this->cloneTable('prospectos_master', $tables['master']);
             $this->cloneTable('prospecto_organizacion', $tables['rel']);
             $this->cloneTable('historial_extracciones', $tables['hist']);
+
+            // 1b. Archivar tablas de inteligencia comercial que contengan registros antes del reinicio
+            $intelTables = [
+                'senales_comerciales',
+                'vacantes',
+                'evidencias_fuente',
+                'contactos',
+                'oportunidades',
+                'oportunidad_senal',
+                'organizacion_senal_valoraciones',
+            ];
+            $archivedIntelTables = [];
+            $archivedIntelCounts = [];
+            foreach ($intelTables as $intelTable) {
+                if (!Schema::hasTable($intelTable)) {
+                    continue;
+                }
+                $origIntelCount = DB::table($intelTable)->count();
+                if ($origIntelCount <= 0) {
+                    continue;
+                }
+                $archIntelTable = "archive_{$lote}_{$intelTable}";
+                $this->cloneTable($intelTable, $archIntelTable);
+                $copiedCount = DB::table($archIntelTable)->count();
+                if ($copiedCount !== $origIntelCount) {
+                    throw new RuntimeException("Discrepancia de conteos al archivar {$intelTable}. Reinicio abortado sin retirar datos activos.");
+                }
+                $archivedIntelTables[] = $archIntelTable;
+                $archivedIntelCounts[$intelTable] = $copiedCount;
+            }
 
             // 2. Preservar en archivo los descartados y registrarlos en supresiones_contacto como descartado_comercial
             $driver = DB::getDriverName();
@@ -374,7 +404,7 @@ class CommercialResetService
             }
 
             // 4. Aplicar protección efectiva contra INSERT, UPDATE y DELETE en todas las tablas históricas
-            foreach ($tables as $t) {
+            foreach (array_merge(array_values($tables), $archivedIntelTables) as $t) {
                 $this->protectArchiveTableImmutable($t);
             }
 
@@ -396,12 +426,12 @@ class CommercialResetService
                 'mode' => 'executed',
                 'lote' => $lote,
                 'backup' => $backupMeta,
-                'archived' => [
+                'archived' => array_merge([
                     'prospectos_master' => $archMaster,
                     'prospecto_organizacion' => $archRel,
                     'historial_extracciones' => $archHist,
                     'supresion_archivo' => DB::table($tables['suppression'])->count(),
-                ],
+                ], $archivedIntelCounts),
                 'active_after_reset' => [
                     'prospectos_master' => DB::table('prospectos_master')->count(),
                     'prospecto_organizacion' => DB::table('prospecto_organizacion')->count(),

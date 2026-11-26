@@ -152,6 +152,40 @@ def esta_saturado(giro, ciudad, organizacion_id=None):
         print(f"[-] Error al verificar saturación: {e}")
         return False
 
+def deduplicar_leads_corrida(todos_los_leads):
+    """
+    Deduplica registros idénticos dentro de una misma corrida sin descartar
+    múltiples vacantes o señales distintas pertenecientes a una misma empresa.
+    """
+    leads_dict = {}
+    for idx, l in enumerate(todos_los_leads):
+        company_key = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
+        if not company_key:
+            identidad = l.get('identidad_empresa_hash') or generar_identidad_empresa(
+                l.get('empresa', ''),
+                l.get('ubicacion_local', ''),
+                l.get('url_origen', '')
+            )
+            l['identidad_empresa_hash'] = identidad
+            company_key = f"id_{identidad}" if identidad else f"unverified_{idx}"
+
+        sen_est = l.get('senal_estructurada') or {}
+        vac = sen_est.get('vacante') or l.get('vacante_data') or {}
+        sen = sen_est or l.get('senal_data') or {}
+        vac_disc = vac.get('hash_dedup') or vac.get('external_id') or vac.get('url_original') or vac.get('titulo_puesto')
+        sen_disc = sen.get('hash_dedup') or sen.get('titulo')
+
+        if vac_disc:
+            key = f"{company_key}::vac::{vac_disc}"
+        elif sen_disc:
+            key = f"{company_key}::sen::{sen_disc}"
+        else:
+            key = company_key
+
+        leads_dict[key] = l
+    return list(leads_dict.values())
+
+
 def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tipo='automatica'):
     print("=" * 60)
     print(f"[*] PROCESANDO TAREA DE EXTRACCIÓN ({tipo.upper()})")
@@ -246,20 +280,8 @@ def ejecutar_extraccion_para_combinacion(giro, ciudad, organizacion_id=None, tip
                 lead['organizacion_id'] = organizacion_id
                 lead['user_id'] = None
                 
-            # Eliminar duplicados en esta corrida (conservando leads sin teléfono mediante identidad verificable)
-            leads_dict = {}
-            for idx, l in enumerate(todos_los_leads):
-                key = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
-                if not key:
-                    identidad = generar_identidad_empresa(
-                        l.get('empresa', ''),
-                        l.get('ubicacion_local', ''),
-                        l.get('url_origen', '')
-                    )
-                    l['identidad_empresa_hash'] = identidad
-                    key = f"id_{identidad}" if identidad else f"unverified_{idx}"
-                leads_dict[key] = l
-            leads_finales = list(leads_dict.values())
+            # Eliminar duplicados en esta corrida conservando múltiples vacantes distintas por empresa
+            leads_finales = deduplicar_leads_corrida(todos_los_leads)
             
             print(f"\n[*] Guardando {len(leads_finales)} leads únicos...")
             total_encontrados, nuevos_count, errores = persistir_leads_con_reporte(leads_finales)

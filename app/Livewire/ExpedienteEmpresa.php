@@ -13,12 +13,16 @@ use App\Models\SupresionContacto;
 use App\Models\Vacante;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class ExpedienteEmpresa extends Component
 {
+    #[Locked]
     public int $cuentaId;
+    #[Locked]
     public int $prospectoId;
+    #[Locked]
     public int $organizacionId;
 
     // Formulario manual: Señal + Vacante + Evidencia
@@ -76,6 +80,8 @@ class ExpedienteEmpresa extends Component
         if (!$cuenta) {
             abort(403, 'No tienes autorización para acceder al expediente de esta organización.');
         }
+        $this->prospectoId = (int) $cuenta->prospecto_id;
+        $this->organizacionId = (int) $cuenta->organizacion_id;
         return $cuenta;
     }
 

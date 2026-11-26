@@ -210,27 +210,22 @@ def persistir_senal_y_evidencia(cursor, prospecto_id, lead):
             ev.get('url_origen'),
             ev.get('evidencia_textual')
         )
-        cursor.execute(
-            "SELECT id FROM evidencias_fuente WHERE prospecto_id = %s AND senal_id = %s AND hash_contenido = %s LIMIT 1",
-            (prospecto_id, senal_id, hash_ev)
-        )
-        if not cursor.fetchone():
-            cursor.execute("""
-                INSERT INTO evidencias_fuente
-                    (prospecto_id, senal_id, vacante_id, fuente, categoria_dato, url_origen,
-                     evidencia_textual, payload_resumen, hash_contenido, capturada_en, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), NOW())
-            """, (
-                prospecto_id,
-                senal_id,
-                vacante_id,
-                ev.get('fuente', 'computrabajo'),
-                ev.get('categoria_dato', 'hecho_publicado'),
-                ev.get('url_origen'),
-                ev.get('evidencia_textual'),
-                json.dumps(ev.get('payload_resumen'), ensure_ascii=False) if ev.get('payload_resumen') is not None else None,
-                hash_ev,
-            ))
+        cursor.execute("""
+            INSERT IGNORE INTO evidencias_fuente
+                (prospecto_id, senal_id, vacante_id, fuente, categoria_dato, url_origen,
+                 evidencia_textual, payload_resumen, hash_contenido, capturada_en, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), NOW())
+        """, (
+            prospecto_id,
+            senal_id,
+            vacante_id,
+            ev.get('fuente', 'computrabajo'),
+            ev.get('categoria_dato', 'hecho_publicado'),
+            ev.get('url_origen'),
+            ev.get('evidencia_textual'),
+            json.dumps(ev.get('payload_resumen'), ensure_ascii=False) if ev.get('payload_resumen') is not None else None,
+            hash_ev,
+        ))
 
 def _ruta_cuota_places():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

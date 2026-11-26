@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Livewire\WithPagination;
 use App\Models\Prospecto;
@@ -38,6 +39,7 @@ class Prospectos extends Component
 
     // Create/Edit Modal Properties
     public $showCreateModal = false;
+    #[Locked]
     public $prospectoId;
     public $empresa = '';
     public $ubicacion_local = '';
@@ -57,6 +59,7 @@ class Prospectos extends Component
 
     // WhatsApp Template CRUD Properties
     public $showTemplateManager = false;
+    #[Locked]
     public $tempTemplateId = null;
     public $tempTemplateTitulo = '';
     public $tempTemplateMensaje = '';

@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 class Configurador extends Component
@@ -12,6 +13,7 @@ class Configurador extends Component
 
     // Formulario de tareas de extracción (soporta múltiples giros/ciudades)
     public $showCreateForm = false;
+    #[Locked]
     public $editingConfigId = null;
     public $selectedGiros = [];
     public $selectedCiudades = [];
