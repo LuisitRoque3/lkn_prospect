@@ -48,9 +48,11 @@ class Phase1ExtractorTest(unittest.TestCase):
             'url_vacante': 'https://mx.computrabajo.com/ofertas-de-trabajo/oferta-ABC1234567890123',
             'publicada_en': None,
         }]
+        identidad_bajio = ei.generar_identidad_empresa('Transportes del Bajío SA', 'Querétaro', '')
         existing_map = {
-            'transportes del bajío sa': {
+            identidad_bajio: {
                 'id': 42,
+                'identidad_empresa_hash': identidad_bajio,
                 'telefono_whatsapp': '524421234567',
                 'telefono_fijo_oficina': None,
                 'correo_corporativo': 'ops@bajio.mx',
@@ -148,6 +150,82 @@ class Phase1ExtractorTest(unittest.TestCase):
                 orq.main()
                 mock_omit.assert_called_once()
                 mock_cfg.assert_not_called()
+
+    def test_persistir_leads_aborts_when_commercial_reset_lock_is_active(self):
+        sample_leads = [{
+            'empresa': 'Empresa Bloqueada SA',
+            'giro_negocio': 'logística',
+            'director_nombre': 'Ops',
+            'correo_corporativo': 'N/A',
+            'telefono_whatsapp': '524421110000',
+            'tamano_estimado': 'Mediana',
+            'ubicacion_local': 'Querétaro',
+            'url_origen': 'bloqueada.mx',
+            'fuente_descubrimiento': 'empleo',
+            'vacantes_activas': 1,
+            'puestos_buscados': 'Controlador de inventarios',
+            'tamano_empresa': 'Contratando',
+            'origen_detalles': 'Vacante',
+            'organizacion_id': 1,
+        }]
+        with patch.object(ei, '_hay_reinicio_comercial_activo', return_value=True), \
+             patch.object(ei, 'enriquecer_con_mexicopymes', return_value={}), \
+             patch.object(ei, 'escanear_sitio_web_oficial', return_value={}):
+            total, nuevos, errores = ei.persistir_leads_con_reporte(sample_leads)
+            self.assertEqual(total, 1)
+            self.assertEqual(nuevos, 0)
+            self.assertEqual(len(errores), 1)
+            self.assertEqual(errores[0]['fase'], 'lock')
+
+    def test_persistir_leads_rolls_back_and_reports_error_when_signal_fails(self):
+        fake_conn = MagicMock()
+        fake_conn.is_connected.return_value = True
+        fake_cur = MagicMock()
+        fake_cur.fetchone.return_value = None
+        fake_cur.lastrowid = 99
+        fake_conn.cursor.return_value = fake_cur
+
+        sample_leads = [{
+            'empresa': 'Empresa Error Senal SA',
+            'giro_negocio': 'logística',
+            'director_nombre': 'Ops',
+            'correo_corporativo': 'ops@errorsenal.mx',
+            'telefono_whatsapp': '524429998888',
+            'tamano_estimado': 'Mediana',
+            'ubicacion_local': 'Monterrey',
+            'url_origen': 'errorsenal.mx',
+            'fuente_descubrimiento': 'empleo',
+            'vacantes_activas': 1,
+            'puestos_buscados': 'Auxiliar de compras',
+            'tamano_empresa': 'Contratando',
+            'origen_detalles': 'Vacante',
+            'organizacion_id': 1,
+            'senal_estructurada': {'tipo': 'vacante_puesto_puente', 'titulo': 'Vacante'},
+        }]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            lock_writer = os.path.join(tmpdir, 'motor_writer.lock')
+            with patch.object(ei, '_hay_reinicio_comercial_activo', return_value=False), \
+                 patch.object(ei, '_ruta_motor_writer_lock', return_value=lock_writer), \
+                 patch.object(ei, 'escanear_sitio_web_oficial', return_value={}), \
+                 patch.object(ei.mysql.connector, 'connect', return_value=fake_conn), \
+                 patch.object(ei, 'persistir_senal_y_evidencia', side_effect=RuntimeError('DB constraint error')):
+                total, nuevos, errores = ei.persistir_leads_con_reporte(sample_leads)
+                self.assertEqual(total, 1)
+                self.assertEqual(nuevos, 0)
+                self.assertEqual(len(errores), 1)
+                self.assertIn('DB constraint error', errores[0]['error'])
+                fake_conn.rollback.assert_called()
+
+    def test_homonyms_and_job_title_names_are_not_merged_by_name_alone(self):
+        # Homónimos en ciudades distintas sin dominio -> identidades distintas
+        h_mty = ei.generar_identidad_empresa('Servicios Integrales del Norte', 'Monterrey', 'N/A')
+        h_qro = ei.generar_identidad_empresa('Servicios Integrales del Norte', 'Querétaro', 'N/A')
+        self.assertIsNotNone(h_mty)
+        self.assertNotEqual(h_mty, h_qro)
+
+        # Nombre de puesto provisional -> identidad None (no verificada, nunca se fusiona)
+        self.assertIsNone(ei.generar_identidad_empresa('Coordinador Logístico', 'Monterrey', 'N/A'))
 
 
 if __name__ == '__main__':
