@@ -3,54 +3,38 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Iniciar Sesión - Locknode CRM</title>
+    <title>Acceso — LockNode Intelligence</title>
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#a3583d">
+    <meta name="theme-color" content="#344B40">
     <link rel="apple-touch-icon" href="/favicon.ico">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
-<body class="bg-[#fdfaf6] text-[#3d2b1f] antialiased min-h-screen relative"
+<body class="bg-[#F5F3EE] text-[#242622] antialiased min-h-dvh"
       x-data="{ isOffline: !navigator.onLine, showOnlineToast: false }"
       @online.window="isOffline = false; showOnlineToast = true; setTimeout(() => showOnlineToast = false, 3000)"
       @offline.window="isOffline = true">
+
     <livewire:auth.login />
 
-    <!-- Offline Notification Toast -->
-    <div x-show="isOffline" 
-         x-transition
-         class="fixed bottom-6 left-4 right-4 sm:left-4 sm:right-auto sm:w-72 z-[9999] bg-amber-50 border border-amber-200 rounded-2xl p-3 shadow-lg flex items-center gap-2.5"
+    <!-- Aviso sin conexión -->
+    <div x-show="isOffline"
+         x-transition.opacity
+         role="status"
+         class="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-80 z-50 bg-[#F6EFE2] border border-[#DECBA8] rounded px-4 py-3 text-xs text-[#7A4F12]"
          x-cloak>
-        <span class="text-lg">⚠️</span>
-        <div>
-            <p class="text-[10px] font-black text-amber-800 uppercase tracking-wider">Sin Conexión</p>
-            <p class="text-[9px] text-amber-700/80 font-bold">Modo lectura activo. Se requiere red para ingresar.</p>
-        </div>
+        <p class="font-semibold">Sin conexión a internet</p>
+        <p class="mt-0.5 text-[11px]">Se requiere red para iniciar sesión.</p>
     </div>
 
-    <!-- Back Online Notification Toast -->
-    <div x-show="showOnlineToast" 
-         x-transition
-         class="fixed bottom-6 left-4 right-4 sm:left-4 sm:right-auto sm:w-72 z-[9999] bg-emerald-50 border border-emerald-200 rounded-2xl p-3 shadow-lg flex items-center gap-2.5"
+    <div x-show="showOnlineToast"
+         x-transition.opacity
+         role="status"
+         class="fixed bottom-4 left-4 right-4 sm:right-auto sm:w-80 z-50 bg-[#E8F0EC] border border-[#C5D8CE] rounded px-4 py-3 text-xs text-[#28543F]"
          x-cloak>
-        <span class="text-lg text-emerald-600">✓</span>
-        <div>
-            <p class="text-[10px] font-black text-emerald-800 uppercase tracking-wider">Conexión Restablecida</p>
-            <p class="text-[9px] text-emerald-700/80 font-bold">Sincronización online activada.</p>
-        </div>
+        <p class="font-semibold">Conexión restablecida</p>
     </div>
 
     @livewireScripts
-
-    <script>
-        // Registrar Service Worker
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then(reg => console.log('Service Worker registrado con éxito', reg))
-                    .catch(err => console.error('Error al registrar Service Worker', err));
-            });
-        }
-    </script>
 </body>
 </html>
