@@ -1,139 +1,151 @@
-<div class="space-y-6 font-sans text-[#f7f8f8]">
+<div class="space-y-8 text-[#242622]">
     @if (session()->has('message'))
-        <div class="p-4 bg-emerald-950/40 border-l-4 border-emerald-500 text-emerald-300 text-xs rounded-r-xl flex justify-between items-center">
-            <span class="font-bold">{{ session('message') }}</span>
-            <button type="button" class="text-emerald-300 font-bold hover:underline" onclick="this.parentElement.remove()">✕</button>
+        <div role="status" class="px-4 py-3 bg-[#E8F0EC] border border-[#C5D8CE] rounded text-xs text-[#28543F] flex justify-between items-center">
+            <span class="font-medium">{{ session('message') }}</span>
+            <button type="button" class="text-[#28543F] hover:underline text-xs font-medium cursor-pointer" onclick="this.parentElement.remove()">Cerrar</button>
         </div>
     @endif
 
-    <!-- BLOQUE 1 + 6 + 7: IDENTIDAD EMPRESARIAL, ESTADO COMERCIAL Y PRÓXIMA ACCIÓN -->
-    <section class="glow-card p-6 space-y-5">
-        <div class="flex flex-col lg:flex-row justify-between gap-4">
-            <div class="space-y-2">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-[9px] font-black uppercase tracking-[0.2em] text-[#5e6ad2]">Expediente Empresarial</span>
+    <!-- CABECERA CURATORIAL: IDENTIDAD EMPRESARIAL + ESTADO COMERCIAL + PRÓXIMA ACCIÓN -->
+    <header class="border-b border-[#DDD9D0] pb-6">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div class="space-y-3 max-w-3xl">
+                <div class="flex flex-wrap items-center gap-2 text-[11px]">
                     @php
                         $idState = $empresa->estado_identidad ?? 'parcial';
                     @endphp
-                    <span class="px-2 py-0.5 rounded text-[9px] font-black uppercase border
-                        {{ $idState === 'verificada' ? 'bg-emerald-950/50 text-emerald-400 border-emerald-800/60' : '' }}
-                        {{ $idState === 'parcial' ? 'bg-amber-950/50 text-amber-300 border-amber-800/60' : '' }}
-                        {{ $idState === 'no_verificada' ? 'bg-red-950/50 text-red-400 border-red-800/60' : '' }}">
-                        Identidad: {{ str_replace('_', ' ', $idState) }}
+                    <span class="font-mono px-2 py-0.5 rounded-sm border
+                        {{ $idState === 'verificada' ? 'bg-[#E8F0EC] text-[#28543F] border-[#C5D8CE]' : '' }}
+                        {{ $idState === 'parcial' ? 'bg-[#F6EFE2] text-[#7A4F12] border-[#DECBA8]' : '' }}
+                        {{ $idState === 'no_verificada' ? 'bg-[#F7EAE9] text-[#8C2D28] border-[#E2C2C0]' : '' }}">
+                        Identidad {{ str_replace('_', ' ', $idState) }}
                     </span>
-                    <span class="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-white/5 border border-white/10 text-[#b4bcd0]">
-                        {{ $senales->where('vigencia_estado', 'activa')->count() }} Señales activas
-                    </span>
-                    <span class="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-[#5e6ad2]/15 border border-[#5e6ad2]/30 text-[#a5b0ff]">
-                        {{ $oportunidades->count() }} Oportunidades
-                    </span>
+                    <span class="font-mono text-[#5D6058] tabular-nums">ID #{{ $empresa->id }}</span>
+                    <span class="text-[#DDD9D0]" aria-hidden="true">·</span>
+                    <span class="font-mono text-[#5D6058] tabular-nums">{{ $senales->where('vigencia_estado', 'activa')->count() }} señales activas</span>
+                    <span class="text-[#DDD9D0]" aria-hidden="true">·</span>
+                    <span class="font-mono text-[#5D6058] tabular-nums">{{ $oportunidades->count() }} oportunidades</span>
                 </div>
 
-                <h1 class="text-2xl sm:text-3xl font-black uppercase tracking-tight text-white">{{ $empresa->empresa }}</h1>
-                <div class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#b4bcd0]/80">
-                    <span>📍 {{ $empresa->ubicacion_local ?: 'Sin ubicación' }}</span>
-                    <span>💼 {{ $empresa->giro_negocio ?: 'Giro no clasificado' }}</span>
+                <h1 class="font-editorial text-3xl sm:text-5xl text-[#242622]">{{ $empresa->empresa }}</h1>
+
+                <dl class="flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#5D6058] pt-1">
+                    <div class="flex items-center gap-1.5">
+                        <dt class="sr-only">Ubicación</dt>
+                        <dd>{{ $empresa->ubicacion_local ?: 'Sin ubicación registrada' }}</dd>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <dt class="sr-only">Giro</dt>
+                        <dd class="capitalize">{{ $empresa->giro_negocio ?: 'Giro sin clasificar' }}</dd>
+                    </div>
                     @if($empresa->url_origen && $empresa->url_origen !== 'N/A')
-                        <span>🌐 {{ $empresa->url_origen }}</span>
+                        <div>
+                            <dt class="sr-only">Dominio</dt>
+                            <dd class="font-mono text-[#344B40]">{{ $empresa->url_origen }}</dd>
+                        </div>
                     @endif
-                    <span>🧭 Fuente inicial: {{ $empresa->fuente_descubrimiento ?: 'N/A' }}</span>
-                </div>
+                    <div>
+                        <dt class="inline text-[#5D6058]">Origen:</dt>
+                        <dd class="inline font-mono uppercase text-[11px]">{{ $empresa->fuente_descubrimiento ?: 'N/A' }}</dd>
+                    </div>
+                </dl>
             </div>
 
             <!-- Estado comercial de la cuenta y próxima acción -->
-            <div class="flex flex-col sm:flex-row lg:flex-col gap-3 min-w-[240px]">
-                <div class="bg-[#080710] border border-white/5 rounded-xl p-3 space-y-1.5">
-                    <label class="block text-[9px] font-black uppercase tracking-wider text-[#b4bcd0]/60">Estado Comercial de Cuenta</label>
-                    <select wire:change="actualizarEstadoCuenta($event.target.value)"
-                            class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-lg text-xs font-bold text-white focus:outline-none focus:border-[#5e6ad2]">
-                        <option value="pendiente" {{ in_array($cuenta->estado_contacto, ['pendiente', 'Nuevo'], true) ? 'selected' : '' }}>🔵 Pendiente</option>
-                        <option value="enviado" {{ $cuenta->estado_contacto === 'enviado' ? 'selected' : '' }}>🟡 Contactado</option>
-                        <option value="respondido" {{ $cuenta->estado_contacto === 'respondido' ? 'selected' : '' }}>🟢 Conversación</option>
-                        <option value="descartado" {{ $cuenta->estado_contacto === 'descartado' ? 'selected' : '' }}>🔴 Descartado</option>
+            <div class="flex flex-col sm:flex-row gap-3 lg:shrink-0">
+                <div class="bg-[#FDFCF9] border border-[#DDD9D0] rounded px-4 py-3 min-w-[200px]">
+                    <label for="estado-cuenta" class="block font-mono text-[10px] uppercase tracking-wider text-[#5D6058] mb-1.5">Estado de cuenta</label>
+                    <select id="estado-cuenta"
+                            wire:change="actualizarEstadoCuenta($event.target.value)"
+                            class="mi-input w-full px-2.5 py-1.5 text-xs font-medium">
+                        <option value="pendiente" {{ in_array($cuenta->estado_contacto, ['pendiente', 'Nuevo'], true) ? 'selected' : '' }}>Pendiente</option>
+                        <option value="enviado" {{ $cuenta->estado_contacto === 'enviado' ? 'selected' : '' }}>Contactado</option>
+                        <option value="respondido" {{ $cuenta->estado_contacto === 'respondido' ? 'selected' : '' }}>En conversación</option>
+                        <option value="descartado" {{ $cuenta->estado_contacto === 'descartado' ? 'selected' : '' }}>Descartado</option>
                     </select>
                 </div>
 
-                <div class="bg-[#080710] border border-[#5e6ad2]/25 rounded-xl p-3 space-y-1">
-                    <p class="text-[9px] font-black uppercase tracking-wider text-[#5e6ad2]">⏭️ Próxima Acción</p>
+                <div class="bg-[#FDFCF9] border border-[#344B40]/35 rounded px-4 py-3 min-w-[230px]">
+                    <p class="font-mono text-[10px] uppercase tracking-wider text-[#344B40] font-medium">Próxima acción</p>
                     @if($proximaAccion)
-                        <p class="text-xs font-bold text-white">{{ $proximaAccion->proxima_accion_texto ?: 'Seguimiento programado' }}</p>
+                        <p class="text-xs font-semibold text-[#242622] mt-1">{{ $proximaAccion->proxima_accion_texto ?: 'Seguimiento programado' }}</p>
                         @if($proximaAccion->proxima_accion_en)
-                            <p class="text-[10px] text-[#b4bcd0]/70">📅 {{ $proximaAccion->proxima_accion_en->format('d M Y, H:i') }}</p>
+                            <p class="font-mono text-[11px] text-[#5D6058] mt-0.5 tabular-nums">{{ $proximaAccion->proxima_accion_en->format('d M Y · H:i') }}</p>
                         @endif
                     @else
-                        <p class="text-[11px] text-[#b4bcd0]/50">Sin próxima acción programada.</p>
+                        <p class="text-xs text-[#5D6058] mt-1">Sin acción programada</p>
                     @endif
                 </div>
             </div>
         </div>
-    </section>
+    </header>
 
-    <!-- GRID PRINCIPAL: IZQUIERDA (HECHOS PÚBLICOS) / DERECHA (INTELIGENCIA PRIVADA DE LA ORG) -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- COMPOSICIÓN CURATORIAL EN DOS COLUMNAS: HECHOS PÚBLICOS (IZQ) / INTELIGENCIA PRIVADA (DER) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
-        <!-- COLUMNA IZQUIERDA (7 cols): SEÑALES, VACANTES Y EVIDENCIAS ORIGINALES -->
-        <div class="lg:col-span-7 space-y-6">
+        <!-- COLUMNA IZQUIERDA (7 cols): HECHOS PUBLICADOS Y EVIDENCIAS -->
+        <div class="lg:col-span-7 space-y-8">
 
-            <!-- BLOQUE 2: SEÑALES Y VACANTES -->
-            <section class="glow-card overflow-hidden">
-                <div class="px-6 py-4 border-b border-white/5 bg-white/[0.02] flex justify-between items-center gap-3">
+            <!-- SECCIÓN: SEÑALES Y VACANTES -->
+            <section aria-labelledby="heading-senales" class="mi-panel">
+                <div class="px-6 py-4 border-b border-[#DDD9D0] flex flex-wrap justify-between items-center gap-3">
                     <div>
-                        <h2 class="text-xs font-black uppercase tracking-wider text-white">📡 Señales y Vacantes (Hechos Publicados)</h2>
-                        <p class="text-[10px] text-[#b4bcd0]/60">Hechos detectados separados de inferencias y estimaciones económicas.</p>
+                        <h2 id="heading-senales" class="font-editorial text-2xl text-[#242622]">Señales y vacantes</h2>
+                        <p class="text-xs text-[#5D6058] mt-0.5">Hechos publicados por la empresa, separados de inferencias y estimaciones.</p>
                     </div>
-                    <button wire:click="$toggle('showSenalForm')" class="px-3.5 py-2 bg-[#5e6ad2] hover:bg-[#4b55c4] text-white text-[10px] font-black uppercase tracking-wider rounded-xl">
-                        {{ $showSenalForm ? '✕ Cerrar' : '+ Registrar Señal' }}
+                    <button type="button" wire:click="$toggle('showSenalForm')" class="mi-btn-primary px-3.5 py-2 text-xs font-medium cursor-pointer">
+                        {{ $showSenalForm ? 'Cerrar formulario' : 'Registrar señal' }}
                     </button>
                 </div>
 
                 @if($showSenalForm)
-                    <form wire:submit.prevent="registrarSenalManual" class="p-6 bg-[#080710]/80 border-b border-white/5 space-y-4">
+                    <form wire:submit.prevent="registrarSenalManual" class="p-6 bg-[#EFECE5]/60 border-b border-[#DDD9D0] space-y-4">
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-[10px] font-black uppercase text-[#b4bcd0]/60 mb-1">Tipo de Señal</label>
-                                <select wire:model="senalTipo" class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                                    <option value="vacante_puesto_puente">Vacante Puesto Puente</option>
-                                    <option value="dolor_manual">Dolor Manual</option>
-                                    <option value="erp_detectado">ERP Detectado</option>
-                                    <option value="expansion">Expansión Operativa</option>
-                                    <option value="manual">Señal Manual</option>
+                                <label class="block text-xs font-medium text-[#242622] mb-1">Tipo de señal</label>
+                                <select wire:model="senalTipo" class="mi-input w-full px-3 py-2 text-xs">
+                                    <option value="vacante_puesto_puente">Vacante puesto puente</option>
+                                    <option value="dolor_manual">Dolor manual</option>
+                                    <option value="erp_detectado">ERP detectado</option>
+                                    <option value="expansion">Expansión operativa</option>
+                                    <option value="manual">Señal manual</option>
                                 </select>
                             </div>
                             <div>
-                                <label class="block text-[10px] font-black uppercase text-[#b4bcd0]/60 mb-1">Título de la Señal *</label>
-                                <input type="text" wire:model="senalTitulo" placeholder="Ej: Vacante Controlador de Inventarios" class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                                @error('senalTitulo') <span class="text-red-400 text-[10px]">{{ $message }}</span> @enderror
+                                <label class="block text-xs font-medium text-[#242622] mb-1">Título de la señal *</label>
+                                <input type="text" wire:model="senalTitulo" placeholder="Ej: Vacante Controlador de Inventarios" class="mi-input w-full px-3 py-2 text-xs">
+                                @error('senalTitulo') <p class="text-[#8C2D28] text-[11px] mt-1">{{ $message }}</p> @enderror
                             </div>
                         </div>
 
                         <div>
-                            <label class="block text-[10px] font-black uppercase text-[#b4bcd0]/60 mb-1">Hecho Publicado (Resumen objetivo)</label>
-                            <textarea wire:model="senalResumenHecho" rows="2" placeholder="Describe únicamente lo publicado por la empresa..." class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white"></textarea>
+                            <label class="block text-xs font-medium text-[#242622] mb-1">Hecho publicado (resumen objetivo)</label>
+                            <textarea wire:model="senalResumenHecho" rows="2" placeholder="Describe exclusivamente lo publicado por la empresa..." class="mi-input w-full px-3 py-2 text-xs"></textarea>
                         </div>
 
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                             <div>
-                                <label class="block text-[10px] font-black uppercase text-[#b4bcd0]/60 mb-1">URL Original (Evidencia)</label>
-                                <input type="text" wire:model="senalUrlOrigen" placeholder="https://..." class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
+                                <label class="block text-xs font-medium text-[#242622] mb-1">URL original</label>
+                                <input type="text" wire:model="senalUrlOrigen" placeholder="https://..." class="mi-input w-full px-3 py-2 text-xs font-mono">
                             </div>
-                            <label class="flex items-center gap-2 pt-5 text-xs font-bold text-[#b4bcd0] cursor-pointer">
-                                <input type="checkbox" wire:model.live="incluirVacante" class="rounded bg-[#0c0b14] border-white/20 text-[#5e6ad2]">
-                                <span>Adjuntar ficha de vacante estructurada</span>
+                            <label class="inline-flex items-center gap-2 pt-4 text-xs text-[#242622] cursor-pointer">
+                                <input type="checkbox" wire:model.live="incluirVacante" class="rounded-sm border-[#B8B3A7] text-[#344B40] focus:ring-[#344B40]">
+                                <span>Adjuntar vacante estructurada</span>
                             </label>
                         </div>
 
                         @if($incluirVacante)
-                            <div class="p-4 bg-[#0c0b14] border border-white/5 rounded-xl space-y-3">
-                                <p class="text-[10px] font-black uppercase text-[#5e6ad2]">Detalle de Vacante</p>
+                            <div class="pt-3 border-t border-[#DDD9D0] space-y-3">
+                                <p class="font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">Ficha de vacante</p>
                                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                    <input type="text" wire:model="vacanteTituloPuesto" placeholder="Título del puesto *" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
-                                    <input type="text" wire:model="vacanteCiudad" placeholder="Ciudad" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
-                                    <input type="text" wire:model="vacantePortal" placeholder="Portal (computrabajo)" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
+                                    <input type="text" wire:model="vacanteTituloPuesto" placeholder="Título del puesto *" class="mi-input px-3 py-2 text-xs">
+                                    <input type="text" wire:model="vacanteCiudad" placeholder="Ciudad" class="mi-input px-3 py-2 text-xs">
+                                    <input type="text" wire:model="vacantePortal" placeholder="Portal (computrabajo)" class="mi-input px-3 py-2 text-xs font-mono">
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                    <input type="number" wire:model="vacanteSalarioMin" placeholder="Salario mín MXN" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
-                                    <input type="number" wire:model="vacanteSalarioMax" placeholder="Salario máx MXN" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
-                                    <select wire:model="vacantePeriodicidad" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
+                                    <input type="number" wire:model="vacanteSalarioMin" placeholder="Salario mín MXN" class="mi-input px-3 py-2 text-xs font-mono">
+                                    <input type="number" wire:model="vacanteSalarioMax" placeholder="Salario máx MXN" class="mi-input px-3 py-2 text-xs font-mono">
+                                    <select wire:model="vacantePeriodicidad" class="mi-input px-3 py-2 text-xs">
                                         <option value="mensual">Mensual</option>
                                         <option value="quincenal">Quincenal</option>
                                         <option value="semanal">Semanal</option>
@@ -142,33 +154,34 @@
                                     </select>
                                 </div>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <input type="text" wire:model="vacanteErps" placeholder="ERPs mencionados (coma): SAP, Odoo" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
-                                    <input type="text" wire:model="vacanteActividadesManuales" placeholder="Actividades manuales (coma): Excel, BUSCARV" class="px-3 py-2 bg-[#080710] border border-white/10 rounded-lg text-xs text-white">
+                                    <input type="text" wire:model="vacanteErps" placeholder="ERPs mencionados (coma): SAP, Odoo" class="mi-input px-3 py-2 text-xs">
+                                    <input type="text" wire:model="vacanteActividadesManuales" placeholder="Actividades manuales (coma): Excel, BUSCARV" class="mi-input px-3 py-2 text-xs">
                                 </div>
                             </div>
                         @endif
 
                         <div>
-                            <label class="block text-[10px] font-black uppercase text-[#b4bcd0]/60 mb-1">Evidencia Textual Literal</label>
-                            <textarea wire:model="senalEvidenciaTextual" rows="2" placeholder="Extracto textual de la publicación o evidencia..." class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white"></textarea>
+                            <label class="block text-xs font-medium text-[#242622] mb-1">Evidencia textual literal</label>
+                            <textarea wire:model="senalEvidenciaTextual" rows="2" placeholder="Fragmento textual de la fuente..." class="mi-input w-full px-3 py-2 text-xs"></textarea>
                         </div>
 
                         <div class="flex justify-end">
-                            <button type="submit" class="px-4 py-2 bg-[#5e6ad2] text-white rounded-xl text-[10px] font-black uppercase tracking-wider">Guardar Señal</button>
+                            <button type="submit" class="mi-btn-primary px-4 py-2 text-xs font-medium cursor-pointer">Guardar señal</button>
                         </div>
                     </form>
                 @endif
 
-                <div class="divide-y divide-white/5">
+                <div class="divide-y divide-[#DDD9D0]">
                     @forelse($senales as $senal)
-                        <div class="p-5 space-y-3">
-                            <div class="flex flex-wrap justify-between items-start gap-2">
-                                <div>
-                                    <span class="text-[9px] font-black uppercase tracking-wider text-[#5e6ad2]">{{ str_replace('_', ' ', $senal->tipo) }}</span>
-                                    <h3 class="text-sm font-black text-white">{{ $senal->titulo }}</h3>
+                        <article class="p-6 space-y-4">
+                            <div class="flex flex-wrap justify-between items-start gap-3">
+                                <div class="space-y-1">
+                                    <p class="font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">{{ str_replace('_', ' ', $senal->tipo) }}</p>
+                                    <h3 class="text-base font-semibold text-[#242622]">{{ $senal->titulo }}</h3>
                                 </div>
-                                <select wire:change="actualizarVigenciaSenal({{ $senal->id }}, $event.target.value)"
-                                        class="px-2.5 py-1 bg-[#080710] border border-white/10 rounded-lg text-[10px] font-black uppercase text-[#b4bcd0]">
+                                <select aria-label="Estado de vigencia de señal"
+                                        wire:change="actualizarVigenciaSenal({{ $senal->id }}, $event.target.value)"
+                                        class="mi-input px-2.5 py-1 text-[11px] font-mono">
                                     @foreach(\App\Models\SenalComercial::ESTADOS_VIGENCIA as $vEstado)
                                         <option value="{{ $vEstado }}" {{ $senal->vigencia_estado === $vEstado ? 'selected' : '' }}>{{ str_replace('_', ' ', $vEstado) }}</option>
                                     @endforeach
@@ -176,165 +189,193 @@
                             </div>
 
                             @if($senal->resumen_hecho)
-                                <p class="text-xs text-[#b4bcd0]/85 leading-relaxed">{{ $senal->resumen_hecho }}</p>
+                                <p class="text-sm text-[#242622]/90 leading-relaxed max-w-[68ch]">{{ $senal->resumen_hecho }}</p>
                             @endif
 
                             @if($senal->vacante)
-                                <div class="p-3 bg-[#080710] border border-white/5 rounded-xl text-[11px] space-y-1.5">
-                                    <div class="flex flex-wrap gap-3 text-[#b4bcd0]">
-                                        <span>🏷️ <strong>{{ $senal->vacante->titulo_puesto }}</strong> ({{ $senal->vacante->portal }})</span>
+                                <div class="pt-3 border-t border-[#DDD9D0]/70 space-y-2.5 text-xs">
+                                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                                        <span class="font-medium text-[#242622]">
+                                            {{ $senal->vacante->titulo_puesto }}
+                                            <span class="font-mono text-[11px] text-[#5D6058]">· {{ $senal->vacante->portal }}</span>
+                                        </span>
                                         @if($senal->vacante->salario_min_mxn || $senal->vacante->salario_max_mxn)
-                                            <span class="text-emerald-400">💵 ${{ number_format($senal->vacante->salario_min_mxn ?? $senal->vacante->salario_max_mxn) }}@if($senal->vacante->salario_max_mxn && $senal->vacante->salario_max_mxn !== $senal->vacante->salario_min_mxn) - ${{ number_format($senal->vacante->salario_max_mxn) }}@endif MXN ({{ $senal->vacante->salario_periodicidad }})</span>
+                                            <span class="font-mono text-xs text-[#28543F] font-medium tabular-nums">
+                                                ${{ number_format($senal->vacante->salario_min_mxn ?? $senal->vacante->salario_max_mxn) }}@if($senal->vacante->salario_max_mxn && $senal->vacante->salario_max_mxn !== $senal->vacante->salario_min_mxn) – ${{ number_format($senal->vacante->salario_max_mxn) }}@endif MXN ({{ $senal->vacante->salario_periodicidad }})
+                                            </span>
                                         @endif
                                     </div>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        @foreach(($senal->vacante->erps_mencionados ?? []) as $erp)
-                                            <span class="px-2 py-0.5 bg-blue-950/50 border border-blue-800/50 text-blue-300 text-[9px] font-black uppercase rounded">ERP: {{ $erp }}</span>
-                                        @endforeach
-                                        @foreach(($senal->vacante->actividades_manuales_detectadas ?? []) as $act)
-                                            <span class="px-2 py-0.5 bg-amber-950/50 border border-amber-800/50 text-amber-300 text-[9px] font-black uppercase rounded">Manual: {{ $act }}</span>
-                                        @endforeach
-                                    </div>
+
+                                    @if(!empty($senal->vacante->erps_mencionados) || !empty($senal->vacante->actividades_manuales_detectadas))
+                                        <div class="flex flex-wrap gap-1.5">
+                                            @foreach(($senal->vacante->erps_mencionados ?? []) as $erp)
+                                                <span class="font-mono text-[10px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm">ERP: {{ $erp }}</span>
+                                            @endforeach
+                                            @foreach(($senal->vacante->actividades_manuales_detectadas ?? []) as $act)
+                                                <span class="font-mono text-[10px] px-2 py-0.5 bg-[#EFECE5] text-[#242622] border border-[#DDD9D0] rounded-sm">{{ $act }}</span>
+                                            @endforeach
+                                        </div>
+                                    @endif
+
                                     @if($senal->vacante->url_original)
-                                        <a href="{{ $senal->vacante->url_original }}" target="_blank" rel="noopener" class="inline-block text-[10px] text-[#5e6ad2] hover:underline">Ver publicación original ↗</a>
+                                        <a href="{{ $senal->vacante->url_original }}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-medium text-[#344B40] underline underline-offset-4 hover:text-[#273A31]">
+                                            <span>Consultar publicación original</span>
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 19.5l15-15m0 0H8.25m11.25 0v11.25"/></svg>
+                                        </a>
                                     @endif
                                 </div>
                             @endif
 
                             @if($senal->estimaciones_economicas)
-                                <div class="p-2.5 bg-amber-950/20 border border-amber-900/40 rounded-lg text-[10px] text-amber-200/80">
-                                    <strong>Estimación orientativa (no es hecho comprobado):</strong>
-                                    Costo patronal anual estimado ${{ number_format($senal->estimaciones_economicas['costo_patronal_anual_estimado_mxn'] ?? 0) }} MXN.
+                                <div class="px-3.5 py-2.5 bg-[#F6EFE2] border border-[#DECBA8] rounded text-xs text-[#7A4F12]">
+                                    <span class="font-semibold">Estimación orientativa (no es hecho comprobado):</span>
+                                    <span class="font-mono tabular-nums">Costo patronal anual estimado ${{ number_format($senal->estimaciones_economicas['costo_patronal_anual_estimado_mxn'] ?? 0) }} MXN.</span>
                                 </div>
                             @endif
 
-                            <p class="text-[9px] text-[#b4bcd0]/45 uppercase font-bold">
-                                Detectada: {{ optional($senal->detectada_en)->format('d M Y') ?? 'N/A' }} · Última confirmación: {{ optional($senal->ultima_confirmacion_en)->format('d M Y H:i') ?? 'N/A' }}
+                            <p class="font-mono text-[10px] text-[#5D6058] tabular-nums">
+                                Primera detección: {{ optional($senal->detectada_en)->format('d M Y') ?? 'N/A' }} · Última confirmación: {{ optional($senal->ultima_confirmacion_en)->format('d M Y, H:i') ?? 'N/A' }}
                             </p>
-                        </div>
+                        </article>
                     @empty
-                        <div class="p-8 text-center text-xs text-[#b4bcd0]/50 font-bold">
-                            Aún no hay señales estructuradas registradas para esta empresa.
+                        <div class="p-8 text-center space-y-2">
+                            <p class="text-sm font-medium text-[#242622]">Sin señales estructuradas</p>
+                            <p class="text-xs text-[#5D6058]">Registra manualmente una vacante o señal para documentar evidencia de esta empresa.</p>
                         </div>
                     @endforelse
                 </div>
             </section>
 
-            <!-- BLOQUE 3: EVIDENCIAS ORIGINALES (APPEND-ONLY) -->
-            <section class="glow-card overflow-hidden">
-                <div class="px-6 py-4 border-b border-white/5 bg-white/[0.02]">
-                    <h2 class="text-xs font-black uppercase tracking-wider text-white">🧾 Evidencias Originales (Historial Inmutable)</h2>
+            <!-- SECCIÓN: EVIDENCIAS ORIGINALES (APPEND-ONLY) -->
+            <section aria-labelledby="heading-evidencias" class="mi-panel">
+                <div class="px-6 py-4 border-b border-[#DDD9D0]">
+                    <h2 id="heading-evidencias" class="font-editorial text-2xl text-[#242622]">Evidencias originales</h2>
+                    <p class="text-xs text-[#5D6058] mt-0.5">Registro cronológico inmutable de fuentes y extractos capturados.</p>
                 </div>
-                <div class="divide-y divide-white/5 max-h-80 overflow-y-auto">
+                <div class="divide-y divide-[#DDD9D0] max-h-96 overflow-y-auto">
                     @forelse($evidencias as $ev)
-                        <div class="p-4 space-y-1.5">
-                            <div class="flex justify-between items-center text-[9px] font-black uppercase">
-                                <span class="text-[#5e6ad2]">{{ $ev->fuente }} · {{ str_replace('_', ' ', $ev->categoria_dato) }}</span>
-                                <span class="text-[#b4bcd0]/50">{{ optional($ev->capturada_en)->format('d M Y H:i') }}</span>
+                        <div class="px-6 py-4 space-y-1.5">
+                            <div class="flex justify-between items-center font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">
+                                <span>{{ $ev->fuente }} · {{ str_replace('_', ' ', $ev->categoria_dato) }}</span>
+                                <span class="tabular-nums">{{ optional($ev->capturada_en)->format('d M Y · H:i') }}</span>
                             </div>
                             @if($ev->evidencia_textual)
-                                <p class="text-[11px] text-[#b4bcd0]/80 leading-relaxed">{{ \Illuminate\Support\Str::limit($ev->evidencia_textual, 280) }}</p>
+                                <p class="text-xs text-[#242622]/90 leading-relaxed max-w-[68ch]">{{ \Illuminate\Support\Str::limit($ev->evidencia_textual, 320) }}</p>
                             @endif
                             @if($ev->url_origen)
-                                <a href="{{ $ev->url_origen }}" target="_blank" rel="noopener" class="text-[10px] text-[#5e6ad2] hover:underline">{{ \Illuminate\Support\Str::limit($ev->url_origen, 80) }}</a>
+                                <a href="{{ $ev->url_origen }}" target="_blank" rel="noopener" class="font-mono text-[11px] text-[#344B40] underline underline-offset-2 break-all">{{ \Illuminate\Support\Str::limit($ev->url_origen, 90) }}</a>
                             @endif
                         </div>
                     @empty
-                        <div class="p-6 text-center text-xs text-[#b4bcd0]/50">Sin evidencias registradas todavía.</div>
+                        <div class="p-6 text-center text-xs text-[#5D6058]">Sin evidencias registradas todavía.</div>
                     @endforelse
                 </div>
             </section>
         </div>
 
-        <!-- COLUMNA DERECHA (5 cols): CONTACTOS Y OPORTUNIDADES (INTELIGENCIA PRIVADA) -->
-        <div class="lg:col-span-5 space-y-6">
+        <!-- COLUMNA DERECHA (5 cols): INTELIGENCIA PRIVADA DE LA ORGANIZACIÓN -->
+        <div class="lg:col-span-5 space-y-8">
 
-            <!-- BLOQUE 4: CONTACTOS EMPRESARIALES -->
-            <section class="glow-card overflow-hidden">
-                <div class="px-6 py-4 border-b border-white/5 bg-white/[0.02] flex justify-between items-center">
-                    <h2 class="text-xs font-black uppercase tracking-wider text-white">👤 Contactos Empresariales</h2>
-                    <button wire:click="$toggle('showContactoForm')" class="px-3 py-1.5 bg-white/5 border border-white/10 hover:bg-white/10 text-white text-[10px] font-black uppercase rounded-xl">
-                        {{ $showContactoForm ? '✕' : '+ Contacto' }}
+            <!-- SECCIÓN: CONTACTOS EMPRESARIALES -->
+            <section aria-labelledby="heading-contactos" class="mi-panel">
+                <div class="px-6 py-4 border-b border-[#DDD9D0] flex justify-between items-center gap-3">
+                    <h2 id="heading-contactos" class="font-editorial text-2xl text-[#242622]">Contactos</h2>
+                    <button type="button" wire:click="$toggle('showContactoForm')" class="mi-btn-secondary px-3 py-1.5 text-xs font-medium cursor-pointer">
+                        {{ $showContactoForm ? 'Cerrar' : 'Añadir contacto' }}
                     </button>
                 </div>
 
                 @if($showContactoForm)
-                    <form wire:submit.prevent="registrarContacto" class="p-5 bg-[#080710]/80 border-b border-white/5 space-y-3">
-                        <input type="text" wire:model="contactoNombre" placeholder="Nombre completo *" class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                        @error('contactoNombre') <span class="text-red-400 text-[10px]">{{ $message }}</span> @enderror
-                        <div class="grid grid-cols-2 gap-2">
-                            <input type="text" wire:model="contactoPuesto" placeholder="Puesto" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                            <select wire:model="contactoNivelDecision" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                                <option value="decisor_operativo">Decisor Operativo</option>
+                    <form wire:submit.prevent="registrarContacto" class="p-5 bg-[#EFECE5]/60 border-b border-[#DDD9D0] space-y-3">
+                        <div>
+                            <input type="text" wire:model="contactoNombre" placeholder="Nombre completo *" class="mi-input w-full px-3 py-2 text-xs">
+                            @error('contactoNombre') <p class="text-[#8C2D28] text-[11px] mt-1">{{ $message }}</p> @enderror
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="text" wire:model="contactoPuesto" placeholder="Puesto" class="mi-input px-3 py-2 text-xs">
+                            <select wire:model="contactoNivelDecision" class="mi-input px-3 py-2 text-xs">
+                                <option value="decisor_operativo">Decisor operativo</option>
                                 <option value="direccion">Dirección</option>
                                 <option value="compras">Compras</option>
                                 <option value="rrhh">RRHH</option>
-                                <option value="desconocido">Desconocido</option>
+                                <option value="desconocido">Sin clasificar</option>
                             </select>
                         </div>
-                        <div class="grid grid-cols-2 gap-2">
-                            <input type="text" wire:model="contactoTelefonoWa" placeholder="WhatsApp" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                            <input type="email" wire:model="contactoCorreo" placeholder="Correo corporativo" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="text" wire:model="contactoTelefonoWa" placeholder="Teléfono / WhatsApp" class="mi-input px-3 py-2 text-xs font-mono">
+                            <input type="email" wire:model="contactoCorreo" placeholder="Correo corporativo" class="mi-input px-3 py-2 text-xs">
                         </div>
-                        <div class="flex justify-between items-center">
-                            <label class="flex items-center gap-2 text-[11px] text-[#b4bcd0]">
-                                <input type="checkbox" wire:model="contactoEsPrincipal" class="rounded bg-[#0c0b14] border-white/20 text-[#5e6ad2]">
+                        <div class="flex justify-between items-center pt-1">
+                            <label class="inline-flex items-center gap-2 text-xs text-[#242622] cursor-pointer">
+                                <input type="checkbox" wire:model="contactoEsPrincipal" class="rounded-sm border-[#B8B3A7] text-[#344B40]">
                                 <span>Contacto principal</span>
                             </label>
-                            <button type="submit" class="px-4 py-1.5 bg-[#5e6ad2] text-white text-[10px] font-black uppercase rounded-xl">Guardar</button>
+                            <button type="submit" class="mi-btn-primary px-3.5 py-1.5 text-xs font-medium cursor-pointer">Guardar</button>
                         </div>
                     </form>
                 @endif
 
-                <div class="divide-y divide-white/5">
+                <div class="divide-y divide-[#DDD9D0]">
                     @forelse($contactos as $c)
-                        <div class="p-4 space-y-1">
-                            <div class="flex justify-between items-center">
-                                <p class="text-xs font-black text-white">{{ $c->nombre }} @if($c->es_principal)<span class="text-[#5e6ad2]">★</span>@endif</p>
-                                <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-white/5 text-[#b4bcd0]">{{ str_replace('_', ' ', $c->nivel_decision) }}</span>
+                        <div class="px-6 py-4 space-y-1">
+                            <div class="flex justify-between items-baseline gap-2">
+                                <p class="text-sm font-semibold text-[#242622]">
+                                    {{ $c->nombre }}
+                                    @if($c->es_principal)
+                                        <span class="font-mono text-[10px] uppercase text-[#344B40] ml-1">Principal</span>
+                                    @endif
+                                </p>
+                                <span class="font-mono text-[10px] uppercase text-[#5D6058]">{{ str_replace('_', ' ', $c->nivel_decision) }}</span>
                             </div>
-                            @if($c->puesto)<p class="text-[11px] text-[#b4bcd0]/70">{{ $c->puesto }}</p>@endif
-                            <div class="flex flex-wrap gap-3 text-[10px] text-[#b4bcd0]/80">
-                                @if($c->telefono_whatsapp)<span>📱 {{ $c->telefono_whatsapp }}</span>@endif
-                                @if($c->correo)<span>✉️ {{ $c->correo }}</span>@endif
+                            @if($c->puesto)<p class="text-xs text-[#5D6058]">{{ $c->puesto }}</p>@endif
+                            <div class="flex flex-wrap gap-x-4 gap-y-1 pt-1 font-mono text-[11px] text-[#242622] tabular-nums">
+                                @if($c->telefono_whatsapp)<span>{{ $c->telefono_whatsapp }}</span>@endif
+                                @if($c->correo)<span>{{ $c->correo }}</span>@endif
                             </div>
                         </div>
                     @empty
-                        <div class="p-5 text-xs text-[#b4bcd0]/60">
-                            Contacto base en ficha maestra: <strong class="text-white">{{ $empresa->director_nombre ?: 'N/A' }}</strong>
-                            @if($empresa->telefono_whatsapp) · 📱 {{ $empresa->telefono_whatsapp }} @endif
+                        <div class="px-6 py-5 text-xs text-[#5D6058] space-y-1">
+                            <p class="font-medium text-[#242622]">{{ $empresa->director_nombre ?: 'Sin contacto identificado' }}</p>
+                            @if($empresa->telefono_whatsapp || $empresa->correo_corporativo)
+                                <p class="font-mono text-[11px] tabular-nums">
+                                    {{ $empresa->telefono_whatsapp ?: 'Sin teléfono' }}
+                                    @if($empresa->correo_corporativo && $empresa->correo_corporativo !== 'N/A') · {{ $empresa->correo_corporativo }} @endif
+                                </p>
+                            @endif
                         </div>
                     @endforelse
                 </div>
             </section>
 
-            <!-- BLOQUE 5: HIPÓTESIS Y OPORTUNIDADES (PRIVADAS DE LA ORGANIZACIÓN) -->
-            <section class="glow-card overflow-hidden">
-                <div class="px-6 py-4 border-b border-white/5 bg-white/[0.02] flex justify-between items-center">
+            <!-- SECCIÓN: HIPÓTESIS Y OPORTUNIDADES (PRIVADA DE LA ORGANIZACIÓN) -->
+            <section aria-labelledby="heading-oportunidades" class="mi-panel">
+                <div class="px-6 py-4 border-b border-[#DDD9D0] flex justify-between items-center gap-3">
                     <div>
-                        <h2 class="text-xs font-black uppercase tracking-wider text-white">🎯 Hipótesis y Oportunidades</h2>
-                        <p class="text-[10px] text-[#b4bcd0]/60">Inteligencia privada de tu organización.</p>
+                        <h2 id="heading-oportunidades" class="font-editorial text-2xl text-[#242622]">Hipótesis y oportunidades</h2>
+                        <p class="text-xs text-[#5D6058] mt-0.5">Inteligencia privada de tu organización.</p>
                     </div>
-                    <button wire:click="$toggle('showOportunidadForm')" class="px-3 py-1.5 bg-[#5e6ad2] hover:bg-[#4b55c4] text-white text-[10px] font-black uppercase rounded-xl">
-                        {{ $showOportunidadForm ? '✕' : '+ Oportunidad' }}
+                    <button type="button" wire:click="$toggle('showOportunidadForm')" class="mi-btn-primary px-3 py-1.5 text-xs font-medium cursor-pointer">
+                        {{ $showOportunidadForm ? 'Cerrar' : 'Nueva oportunidad' }}
                     </button>
                 </div>
 
                 @if($showOportunidadForm)
-                    <form wire:submit.prevent="registrarOportunidad" class="p-5 bg-[#080710]/80 border-b border-white/5 space-y-3">
-                        <input type="text" wire:model="opTitulo" placeholder="Título de oportunidad *" class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                        @error('opTitulo') <span class="text-red-400 text-[10px]">{{ $message }}</span> @enderror
+                    <form wire:submit.prevent="registrarOportunidad" class="p-5 bg-[#EFECE5]/60 border-b border-[#DDD9D0] space-y-3">
+                        <div>
+                            <input type="text" wire:model="opTitulo" placeholder="Título de la oportunidad *" class="mi-input w-full px-3 py-2 text-xs">
+                            @error('opTitulo') <p class="text-[#8C2D28] text-[11px] mt-1">{{ $message }}</p> @enderror
+                        </div>
 
-                        <textarea wire:model="opHipotesis" rows="2" placeholder="Hipótesis comercial del vendedor..." class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white"></textarea>
-                        <textarea wire:model="opNecesidadesConfirmadas" rows="2" placeholder="Necesidades confirmadas en diagnóstico (si aplica)..." class="w-full px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white"></textarea>
+                        <textarea wire:model="opHipotesis" rows="2" placeholder="Hipótesis comercial del vendedor..." class="mi-input w-full px-3 py-2 text-xs"></textarea>
+                        <textarea wire:model="opNecesidadesConfirmadas" rows="2" placeholder="Necesidades confirmadas mediante diagnóstico..." class="mi-input w-full px-3 py-2 text-xs"></textarea>
 
                         <div class="grid grid-cols-2 gap-2">
-                            <select wire:model="opEtapa" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
+                            <select wire:model="opEtapa" class="mi-input px-3 py-2 text-xs">
                                 @foreach($etapas as $key => $label)
                                     <option value="{{ $key }}">{{ $label }}</option>
                                 @endforeach
                             </select>
-                            <select wire:model="opEstadoAlternativo" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
+                            <select wire:model="opEstadoAlternativo" class="mi-input px-3 py-2 text-xs">
                                 <option value="">Activa en pipeline</option>
                                 @foreach($estadosAlternativos as $key => $label)
                                     <option value="{{ $key }}">{{ $label }}</option>
@@ -343,47 +384,49 @@
                         </div>
 
                         @if($senales->count() > 0)
-                            <div class="p-3 bg-[#0c0b14] border border-white/5 rounded-xl space-y-1.5">
-                                <p class="text-[9px] font-black uppercase text-[#b4bcd0]/60">Señales que fundamentan esta oportunidad</p>
+                            <div class="p-3 bg-[#FDFCF9] border border-[#DDD9D0] rounded space-y-1.5">
+                                <p class="font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">Señales vinculadas</p>
                                 @foreach($senales as $s)
-                                    <label class="flex items-center gap-2 text-[11px] text-[#b4bcd0]">
-                                        <input type="checkbox" value="{{ $s->id }}" wire:model="opSenalesIds" class="rounded bg-[#080710] border-white/20 text-[#5e6ad2]">
+                                    <label class="flex items-center gap-2 text-xs text-[#242622] cursor-pointer">
+                                        <input type="checkbox" value="{{ $s->id }}" wire:model="opSenalesIds" class="rounded-sm border-[#B8B3A7] text-[#344B40]">
                                         <span>{{ $s->titulo }}</span>
                                     </label>
                                 @endforeach
                             </div>
                         @endif
 
-                        <div class="grid grid-cols-2 gap-2">
-                            <input type="text" wire:model="opProximaAccionTexto" placeholder="Próxima acción" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
-                            <input type="datetime-local" wire:model="opProximaAccionEn" class="px-3 py-2 bg-[#0c0b14] border border-white/10 rounded-xl text-xs text-white">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="text" wire:model="opProximaAccionTexto" placeholder="Próxima acción" class="mi-input px-3 py-2 text-xs">
+                            <input type="datetime-local" wire:model="opProximaAccionEn" class="mi-input px-3 py-2 text-xs font-mono">
                         </div>
 
                         <div class="flex justify-end">
-                            <button type="submit" class="px-4 py-2 bg-[#5e6ad2] text-white text-[10px] font-black uppercase rounded-xl">Guardar Oportunidad</button>
+                            <button type="submit" class="mi-btn-primary px-4 py-2 text-xs font-medium cursor-pointer">Guardar oportunidad</button>
                         </div>
                     </form>
                 @endif
 
-                <div class="divide-y divide-white/5">
+                <div class="divide-y divide-[#DDD9D0]">
                     @forelse($oportunidades as $op)
-                        <div class="p-5 space-y-3">
+                        <article class="p-6 space-y-3">
                             <div class="flex justify-between items-start gap-2">
-                                <h3 class="text-xs font-black text-white uppercase">{{ $op->titulo }}</h3>
+                                <h3 class="text-sm font-semibold text-[#242622]">{{ $op->titulo }}</h3>
                                 @if($op->estado_alternativo)
-                                    <span class="px-2 py-0.5 bg-red-950/50 border border-red-800/50 text-red-300 text-[9px] font-black uppercase rounded">{{ $estadosAlternativos[$op->estado_alternativo] ?? $op->estado_alternativo }}</span>
+                                    <span class="font-mono text-[10px] uppercase px-2 py-0.5 bg-[#F7EAE9] border border-[#E2C2C0] text-[#8C2D28] rounded-sm">{{ $estadosAlternativos[$op->estado_alternativo] ?? $op->estado_alternativo }}</span>
                                 @endif
                             </div>
 
                             <div class="grid grid-cols-2 gap-2">
-                                <select wire:change="actualizarOportunidadEtapa({{ $op->id }}, $event.target.value, '{{ $op->estado_alternativo ?? '' }}')"
-                                        class="px-2.5 py-1.5 bg-[#080710] border border-white/10 rounded-lg text-[10px] font-bold text-white">
+                                <select aria-label="Etapa de oportunidad"
+                                        wire:change="actualizarOportunidadEtapa({{ $op->id }}, $event.target.value, '{{ $op->estado_alternativo ?? '' }}')"
+                                        class="mi-input px-2.5 py-1.5 text-xs font-medium">
                                     @foreach($etapas as $key => $label)
                                         <option value="{{ $key }}" {{ $op->etapa === $key ? 'selected' : '' }}>{{ $label }}</option>
                                     @endforeach
                                 </select>
-                                <select wire:change="actualizarOportunidadEtapa({{ $op->id }}, '{{ $op->etapa }}', $event.target.value)"
-                                        class="px-2.5 py-1.5 bg-[#080710] border border-white/10 rounded-lg text-[10px] font-bold text-[#b4bcd0]">
+                                <select aria-label="Estado alternativo de oportunidad"
+                                        wire:change="actualizarOportunidadEtapa({{ $op->id }}, '{{ $op->etapa }}', $event.target.value)"
+                                        class="mi-input px-2.5 py-1.5 text-xs text-[#5D6058]">
                                     <option value="">Activa</option>
                                     @foreach($estadosAlternativos as $key => $label)
                                         <option value="{{ $key }}" {{ $op->estado_alternativo === $key ? 'selected' : '' }}>{{ $label }}</option>
@@ -392,24 +435,29 @@
                             </div>
 
                             @if($op->hipotesis_comercial)
-                                <p class="text-[11px] text-[#b4bcd0]/85"><strong class="text-white">Hipótesis:</strong> {{ $op->hipotesis_comercial }}</p>
+                                <p class="text-xs text-[#242622]/90 leading-relaxed"><span class="font-semibold text-[#242622]">Hipótesis:</span> {{ $op->hipotesis_comercial }}</p>
                             @endif
                             @if($op->necesidades_confirmadas)
-                                <p class="text-[11px] text-emerald-300/90"><strong>Confirmado en diagnóstico:</strong> {{ $op->necesidades_confirmadas }}</p>
+                                <p class="text-xs text-[#28543F] leading-relaxed"><span class="font-semibold">Confirmado en diagnóstico:</span> {{ $op->necesidades_confirmadas }}</p>
                             @endif
                             @if($op->senales->count() > 0)
-                                <div class="flex flex-wrap gap-1">
+                                <div class="flex flex-wrap gap-1.5 pt-1">
                                     @foreach($op->senales as $s)
-                                        <span class="px-2 py-0.5 bg-[#5e6ad2]/15 border border-[#5e6ad2]/30 text-[#a5b0ff] text-[9px] font-bold rounded">📡 {{ $s->titulo }}</span>
+                                        <span class="font-mono text-[10px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm">{{ $s->titulo }}</span>
                                     @endforeach
                                 </div>
                             @endif
                             @if($op->proxima_accion_texto)
-                                <p class="text-[10px] text-[#b4bcd0]/70">⏭️ {{ $op->proxima_accion_texto }} @if($op->proxima_accion_en) ({{ $op->proxima_accion_en->format('d M H:i') }}) @endif</p>
+                                <p class="font-mono text-[11px] text-[#5D6058] pt-1 tabular-nums">
+                                    Siguiente paso: {{ $op->proxima_accion_texto }}@if($op->proxima_accion_en) · {{ $op->proxima_accion_en->format('d M, H:i') }}@endif
+                                </p>
                             @endif
-                        </div>
+                        </article>
                     @empty
-                        <div class="p-6 text-center text-xs text-[#b4bcd0]/50">Sin oportunidades abiertas aún. Una señal puede existir sin generar oportunidad.</div>
+                        <div class="p-6 text-center space-y-1">
+                            <p class="text-xs font-medium text-[#242622]">Sin oportunidades abiertas</p>
+                            <p class="text-[11px] text-[#5D6058]">Una señal puede registrarse y evaluarse antes de abrir una oportunidad.</p>
+                        </div>
                     @endforelse
                 </div>
             </section>
