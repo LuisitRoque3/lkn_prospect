@@ -355,6 +355,14 @@ def obtener_siguiente_combinacion(organizacion_id, giros, ciudades):
     return random.choice(giros), random.choice(ciudades)
 
 def main():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    reset_lock = os.path.join(base_dir, 'storage', 'app', 'commercial_reset.lock')
+    if os.path.exists(reset_lock):
+        motivo = "Ejecución suspendida: existe un reinicio comercial en curso (commercial_reset.lock)."
+        print(f"[*] {motivo}")
+        registrar_ejecucion_omitida(motivo)
+        return
+
     actualizar_estado_motor("ejecutando")
     estado_final = "completado"
     try:

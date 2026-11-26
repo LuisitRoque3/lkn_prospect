@@ -77,6 +77,161 @@ def generar_identidad_empresa(empresa, ubicacion='', dominio=''):
         clave = f"{emp_norm}|{loc_norm}"
     return hashlib.sha256(clave.encode('utf-8')).hexdigest()
 
+def generar_hash_vacante(portal, external_id=None, url_original=None, titulo_puesto='', ciudad=''):
+    """
+    Genera un hash determinista para deduplicar vacantes y señales de forma idempotente
+    bajo ejecuciones repetidas o concurrentes.
+    """
+    portal_norm = (portal or 'computrabajo').lower().strip()
+    if external_id and str(external_id).strip():
+        base = f"{portal_norm}|ext|{str(external_id).strip().upper()}"
+    elif url_original and str(url_original).strip():
+        parsed = urlparse(str(url_original).strip())
+        base = f"{portal_norm}|url|{parsed.netloc.lower()}{parsed.path.rstrip('/').lower()}"
+    else:
+        base = f"{portal_norm}|txt|{_normalizar_texto_identidad(titulo_puesto)}|{_normalizar_texto_identidad(ciudad)}"
+    return hashlib.sha256(base.encode('utf-8')).hexdigest()
+
+def generar_hash_evidencia(fuente, categoria_dato, url_origen, evidencia_textual):
+    """Hash del contenido de evidencia para append-only sin duplicar capturas idénticas."""
+    clave = f"{(fuente or '').lower().strip()}|{(categoria_dato or 'hecho_publicado').lower().strip()}|{(url_origen or '').strip()}|{(evidencia_textual or '').strip()}"
+    return hashlib.sha256(clave.encode('utf-8')).hexdigest()
+
+def persistir_senal_y_evidencia(cursor, prospecto_id, lead):
+    """
+    Persiste de forma idempotente la señal comercial, vacante estructurada y
+    evidencia append-only en las tablas de Fase 1.
+    Nunca sobrescribe evidencias históricas previas ni marca expirada una vacante
+    solo por no aparecer en una búsqueda posterior.
+    """
+    senal_data = lead.get('senal_estructurada')
+    if not senal_data:
+        return
+
+    vac = senal_data.get('vacante') or {}
+    ev = senal_data.get('evidencia') or {}
+
+    hash_dedup = generar_hash_vacante(
+        vac.get('portal', 'computrabajo'),
+        vac.get('external_id'),
+        vac.get('url_original'),
+        vac.get('titulo_puesto') or senal_data.get('titulo', ''),
+        vac.get('ciudad') or lead.get('ubicacion_local', '')
+    )
+
+    # 1. UPSERT idempotente de senales_comerciales
+    cursor.execute("""
+        INSERT INTO senales_comerciales
+            (prospecto_id, tipo, titulo, resumen_hecho, inferencias_extractor, estimaciones_economicas,
+             hash_dedup, vigencia_estado, detectada_en, ultima_confirmacion_en, created_at, updated_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'activa', NOW(), NOW(), NOW(), NOW())
+        ON DUPLICATE KEY UPDATE
+            resumen_hecho = COALESCE(VALUES(resumen_hecho), resumen_hecho),
+            inferencias_extractor = COALESCE(VALUES(inferencias_extractor), inferencias_extractor),
+            estimaciones_economicas = COALESCE(VALUES(estimaciones_economicas), estimaciones_economicas),
+            vigencia_estado = 'activa',
+            ultima_confirmacion_en = NOW(),
+            updated_at = NOW()
+    """, (
+        prospecto_id,
+        senal_data.get('tipo', 'vacante_puesto_puente'),
+        (senal_data.get('titulo') or 'Señal comercial')[:255],
+        senal_data.get('resumen_hecho'),
+        json.dumps(senal_data.get('inferencias_extractor'), ensure_ascii=False) if senal_data.get('inferencias_extractor') is not None else None,
+        json.dumps(senal_data.get('estimaciones_economicas'), ensure_ascii=False) if senal_data.get('estimaciones_economicas') is not None else None,
+        hash_dedup,
+    ))
+
+    cursor.execute(
+        "SELECT id FROM senales_comerciales WHERE prospecto_id = %s AND hash_dedup = %s LIMIT 1",
+        (prospecto_id, hash_dedup)
+    )
+    row_senal = cursor.fetchone()
+    if not row_senal:
+        return
+    senal_id = row_senal[0]
+
+    # 2. UPSERT idempotente de vacantes (si trae datos de vacante)
+    vacante_id = None
+    if vac:
+        portal = vac.get('portal', 'computrabajo')
+        cursor.execute("""
+            INSERT INTO vacantes
+                (senal_id, prospecto_id, external_id, portal, titulo_puesto, puesto_puente_categoria,
+                 ciudad, url_original, descripcion_disponible, publicada_en, primera_deteccion_en,
+                 ultima_confirmacion_en, salario_min_mxn, salario_max_mxn, salario_periodicidad,
+                 erps_mencionados, actividades_manuales_detectadas, vigencia_estado, hash_dedup,
+                 created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), %s, %s, %s, %s, %s, 'activa', %s, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                external_id = COALESCE(VALUES(external_id), external_id),
+                url_original = COALESCE(VALUES(url_original), url_original),
+                descripcion_disponible = COALESCE(VALUES(descripcion_disponible), descripcion_disponible),
+                salario_min_mxn = COALESCE(VALUES(salario_min_mxn), salario_min_mxn),
+                salario_max_mxn = COALESCE(VALUES(salario_max_mxn), salario_max_mxn),
+                salario_periodicidad = IF(VALUES(salario_periodicidad) != 'desconocida', VALUES(salario_periodicidad), salario_periodicidad),
+                erps_mencionados = COALESCE(VALUES(erps_mencionados), erps_mencionados),
+                actividades_manuales_detectadas = COALESCE(VALUES(actividades_manuales_detectadas), actividades_manuales_detectadas),
+                vigencia_estado = 'activa',
+                ultima_confirmacion_en = NOW(),
+                updated_at = NOW()
+        """, (
+            senal_id,
+            prospecto_id,
+            vac.get('external_id'),
+            portal,
+            (vac.get('titulo_puesto') or 'Vacante')[:255],
+            vac.get('puesto_puente_categoria'),
+            vac.get('ciudad'),
+            vac.get('url_original'),
+            vac.get('descripcion_disponible'),
+            vac.get('publicada_en'),
+            vac.get('salario_min_mxn'),
+            vac.get('salario_max_mxn'),
+            vac.get('salario_periodicidad', 'desconocida'),
+            json.dumps(vac.get('erps_mencionados') or [], ensure_ascii=False),
+            json.dumps(vac.get('actividades_manuales_detectadas') or [], ensure_ascii=False),
+            hash_dedup,
+        ))
+
+        cursor.execute(
+            "SELECT id FROM vacantes WHERE prospecto_id = %s AND portal = %s AND hash_dedup = %s LIMIT 1",
+            (prospecto_id, portal, hash_dedup)
+        )
+        row_vac = cursor.fetchone()
+        if row_vac:
+            vacante_id = row_vac[0]
+
+    # 3. INSERT append-only de evidencias_fuente (preserva historial si cambia el texto/evidencia)
+    if ev:
+        hash_ev = generar_hash_evidencia(
+            ev.get('fuente', 'computrabajo'),
+            ev.get('categoria_dato', 'hecho_publicado'),
+            ev.get('url_origen'),
+            ev.get('evidencia_textual')
+        )
+        cursor.execute(
+            "SELECT id FROM evidencias_fuente WHERE prospecto_id = %s AND senal_id = %s AND hash_contenido = %s LIMIT 1",
+            (prospecto_id, senal_id, hash_ev)
+        )
+        if not cursor.fetchone():
+            cursor.execute("""
+                INSERT INTO evidencias_fuente
+                    (prospecto_id, senal_id, vacante_id, fuente, categoria_dato, url_origen,
+                     evidencia_textual, payload_resumen, hash_contenido, capturada_en, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW(), NOW())
+            """, (
+                prospecto_id,
+                senal_id,
+                vacante_id,
+                ev.get('fuente', 'computrabajo'),
+                ev.get('categoria_dato', 'hecho_publicado'),
+                ev.get('url_origen'),
+                ev.get('evidencia_textual'),
+                json.dumps(ev.get('payload_resumen'), ensure_ascii=False) if ev.get('payload_resumen') is not None else None,
+                hash_ev,
+            ))
+
 def _ruta_cuota_places():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     storage_dir = os.path.join(base_dir, 'storage', 'app')
@@ -583,13 +738,14 @@ def persistir_leads(leads):
         
         # 1. Insertar/Actualizar en prospectos_master
         query_master = """INSERT INTO prospectos_master 
-                   (empresa, identidad_empresa_hash, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
+                   (empresa, identidad_empresa_hash, estado_identidad, giro_negocio, director_nombre, correo_corporativo, telefono_whatsapp, telefono_fijo_oficina,
                     tamano_estimado, ubicacion_local, url_origen, fuente_descubrimiento, 
                     vacantes_activas, puestos_buscados, tamano_empresa, origen_detalles, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                    ON DUPLICATE KEY UPDATE
                      empresa = IF(VALUES(empresa) != 'N/A' AND VALUES(empresa) != '', VALUES(empresa), empresa),
                      identidad_empresa_hash = COALESCE(identidad_empresa_hash, VALUES(identidad_empresa_hash)),
+                     estado_identidad = COALESCE(VALUES(estado_identidad), estado_identidad),
                      giro_negocio = IF(VALUES(giro_negocio) != 'N/A' AND VALUES(giro_negocio) != '', VALUES(giro_negocio), giro_negocio),
                      director_nombre = IF(VALUES(director_nombre) != 'Dueño / Encargado' AND VALUES(director_nombre) != '', VALUES(director_nombre), director_nombre),
                      correo_corporativo = IF(VALUES(correo_corporativo) != 'N/A' AND VALUES(correo_corporativo) != '', VALUES(correo_corporativo), correo_corporativo),
@@ -601,20 +757,24 @@ def persistir_leads(leads):
         
         valores_master = [
             (
-                l['empresa'], l.get('identidad_empresa_hash'), l['giro_negocio'], l['director_nombre'], l['correo_corporativo'], 
-                l['telefono_whatsapp'], l['telefono_fijo_oficina'], l['tamano_estimado'], l['ubicacion_local'], 
-                l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'], 
+                l['empresa'],
+                l.get('identidad_empresa_hash'),
+                l.get('estado_identidad') or ('no_verificada' if es_nombre_puesto_no_verificado(l['empresa']) else 'parcial'),
+                l['giro_negocio'], l['director_nombre'], l['correo_corporativo'],
+                l['telefono_whatsapp'], l['telefono_fijo_oficina'], l['tamano_estimado'], l['ubicacion_local'],
+                l['url_origen'], l['fuente_descubrimiento'], l['vacantes_activas'], l['puestos_buscados'],
                 l['tamano_empresa'], l['origen_detalles']
-            ) 
+            )
             for l in leads
         ]
         cursor.executemany(query_master, valores_master)
         conexion.commit()
 
-        # 2. Recuperar IDs del master para asociarlos
+        # 2. Recuperar IDs del master para asociarlos (por teléfono, identidad_empresa_hash o nombre)
         todos_tels = [l['telefono_whatsapp'] for l in leads if l.get('telefono_whatsapp')] + [l['telefono_fijo_oficina'] for l in leads if l.get('telefono_fijo_oficina')]
+        hashes_sin_tel = [l['identidad_empresa_hash'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina') and l.get('identidad_empresa_hash')]
         empresas_sin_tel = [l['empresa'] for l in leads if not l.get('telefono_whatsapp') and not l.get('telefono_fijo_oficina')]
-        
+
         phone_to_id = {}
         if todos_tels:
             format_strings = ','.join(['%s'] * len(todos_tels))
@@ -623,7 +783,13 @@ def persistir_leads(leads):
                 m_id, wat, fij = row
                 if wat: phone_to_id[wat] = m_id
                 if fij: phone_to_id[fij] = m_id
-                
+
+        if hashes_sin_tel:
+            fmt_h = ','.join(['%s'] * len(hashes_sin_tel))
+            cursor.execute(f"SELECT id, identidad_empresa_hash FROM prospectos_master WHERE identidad_empresa_hash IN ({fmt_h})", tuple(hashes_sin_tel))
+            for row in cursor.fetchall():
+                phone_to_id[f"id_{row[1]}"] = row[0]
+
         if empresas_sin_tel:
             format_strings_emp = ','.join(['%s'] * len(empresas_sin_tel))
             cursor.execute(f"SELECT id, LOWER(TRIM(empresa)) FROM prospectos_master WHERE empresa IN ({format_strings_emp})", tuple(empresas_sin_tel))
@@ -631,7 +797,7 @@ def persistir_leads(leads):
                 m_id, emp_name = row
                 phone_to_id[f"no_phone_{emp_name}"] = m_id
 
-        # 3. Insertar/Actualizar en prospecto_organizacion
+        # 3. Insertar/Actualizar en prospecto_organizacion y persistir señales/vacantes/evidencias
         query_rel = """INSERT INTO prospecto_organizacion 
                        (prospecto_id, organizacion_id, user_id, estado_contacto, priority, created_at, updated_at)
                        VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
@@ -641,13 +807,24 @@ def persistir_leads(leads):
         valores_rel = []
         for l in leads:
             tel = l.get('telefono_whatsapp') or l.get('telefono_fijo_oficina')
-            key = tel if tel else f"no_phone_{l['empresa'].lower().strip()}"
-            p_id = phone_to_id.get(key)
+            if tel:
+                p_id = phone_to_id.get(tel)
+            elif l.get('identidad_empresa_hash'):
+                p_id = phone_to_id.get(f"id_{l['identidad_empresa_hash']}") or phone_to_id.get(f"no_phone_{l['empresa'].lower().strip()}")
+            else:
+                p_id = phone_to_id.get(f"no_phone_{l['empresa'].lower().strip()}")
+
             if p_id:
+                # Persistir señales, vacantes y evidencias (Fase 1) incluso para empresas existentes
+                try:
+                    persistir_senal_y_evidencia(cursor, p_id, l)
+                except Exception as e_sig:
+                    print(f"[-] Advertencia al persistir señal/evidencia para master {p_id}: {e_sig}")
+
                 detalles = (l.get('origen_detalles') or '').lower()
                 prioridad = l.get('priority')
                 if not prioridad:
-                    if l.get('fuente_descubrimiento') == 'empleo' and ('dolor manual:' in detalles or 'erp:' in detalles):
+                    if l.get('fuente_descubrimiento') == 'empleo' and ('actividades manuales' in detalles or 'erp mencionado' in detalles or 'dolor manual:' in detalles or 'erp:' in detalles):
                         prioridad = 'alfa'
                     elif l.get('vacantes_activas'):
                         prioridad = 'bravo'
@@ -663,7 +840,7 @@ def persistir_leads(leads):
 
         if valores_rel:
             cursor.executemany(query_rel, valores_rel)
-            conexion.commit()
+        conexion.commit()
 
         print(f"[BD] [+] ¡Registros inyectados al CRM de manera exitosa!")
     except Error as e:
