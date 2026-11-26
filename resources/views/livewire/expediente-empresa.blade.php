@@ -6,25 +6,26 @@
         </div>
     @endif
 
-    <!-- CABECERA CURATORIAL: IDENTIDAD EMPRESARIAL + ESTADO COMERCIAL + PRÓXIMA ACCIÓN -->
-    <header class="border-b border-[#DDD9D0] pb-6">
+    <!-- CABECERA CURATORIAL: IDENTIDAD EMPRESARIAL + PRÓXIMA ACCIÓN + ACCIONES DE CONTACTO -->
+    <header class="border-b border-[#DDD9D0] pb-6 space-y-5">
         <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div class="space-y-3 max-w-3xl">
-                <div class="flex flex-wrap items-center gap-2 text-[11px]">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
                     @php
                         $idState = $empresa->estado_identidad ?? 'parcial';
+                        $idLabel = $idState === 'verificada' ? 'Identidad verificada' : ($idState === 'no_verificada' ? 'Identidad sin verificar' : 'Identidad parcial');
                     @endphp
-                    <span class="font-mono px-2 py-0.5 rounded-sm border
+                    <span class="px-2 py-0.5 rounded-sm border font-medium
                         {{ $idState === 'verificada' ? 'bg-[#E8F0EC] text-[#28543F] border-[#C5D8CE]' : '' }}
                         {{ $idState === 'parcial' ? 'bg-[#F6EFE2] text-[#7A4F12] border-[#DECBA8]' : '' }}
                         {{ $idState === 'no_verificada' ? 'bg-[#F7EAE9] text-[#8C2D28] border-[#E2C2C0]' : '' }}">
-                        Identidad {{ str_replace('_', ' ', $idState) }}
+                        {{ $idLabel }}
                     </span>
-                    <span class="font-mono text-[#5D6058] tabular-nums">ID #{{ $empresa->id }}</span>
+                    <span class="font-mono text-[11px] text-[#5D6058] tabular-nums">ID #{{ $empresa->id }}</span>
                     <span class="text-[#DDD9D0]" aria-hidden="true">·</span>
-                    <span class="font-mono text-[#5D6058] tabular-nums">{{ $senales->where('vigencia_estado', 'activa')->count() }} señales activas</span>
+                    <span class="text-[#5D6058] tabular-nums">{{ $senales->where('vigencia_estado', 'activa')->count() }} señales activas</span>
                     <span class="text-[#DDD9D0]" aria-hidden="true">·</span>
-                    <span class="font-mono text-[#5D6058] tabular-nums">{{ $oportunidades->count() }} oportunidades</span>
+                    <span class="text-[#5D6058] tabular-nums">{{ $oportunidades->count() }} oportunidades</span>
                 </div>
 
                 <h1 class="font-editorial text-3xl sm:text-5xl text-[#242622]">{{ $empresa->empresa }}</h1>
@@ -46,36 +47,103 @@
                     @endif
                     <div>
                         <dt class="inline text-[#5D6058]">Origen:</dt>
-                        <dd class="inline font-mono uppercase text-[11px]">{{ $empresa->fuente_descubrimiento ?: 'N/A' }}</dd>
+                        <dd class="inline font-medium text-[#242622]">{{ ucfirst($empresa->fuente_descubrimiento ?: 'Sin fuente') }}</dd>
                     </div>
                 </dl>
             </div>
 
-            <!-- Estado comercial de la cuenta y próxima acción -->
-            <div class="flex flex-col sm:flex-row gap-3 lg:shrink-0">
-                <div class="bg-[#FDFCF9] border border-[#DDD9D0] rounded px-4 py-3 min-w-[200px]">
-                    <label for="estado-cuenta" class="block font-mono text-[10px] uppercase tracking-wider text-[#5D6058] mb-1.5">Estado de cuenta</label>
-                    <select id="estado-cuenta"
-                            wire:change="actualizarEstadoCuenta($event.target.value)"
-                            class="mi-input w-full px-2.5 py-1.5 text-xs font-medium">
-                        <option value="pendiente" {{ in_array($cuenta->estado_contacto, ['pendiente', 'Nuevo'], true) ? 'selected' : '' }}>Pendiente</option>
-                        <option value="enviado" {{ $cuenta->estado_contacto === 'enviado' ? 'selected' : '' }}>Contactado</option>
-                        <option value="respondido" {{ $cuenta->estado_contacto === 'respondido' ? 'selected' : '' }}>En conversación</option>
-                        <option value="descartado" {{ $cuenta->estado_contacto === 'descartado' ? 'selected' : '' }}>Descartado</option>
-                    </select>
-                </div>
+            <!-- Estado comercial de la cuenta -->
+            <div class="bg-[#FDFCF9] border border-[#DDD9D0] rounded px-4 py-3 min-w-[210px] lg:shrink-0">
+                <label for="estado-cuenta" class="block text-[11px] font-medium text-[#5D6058] mb-1.5">Estado de cuenta</label>
+                <select id="estado-cuenta"
+                        wire:change="actualizarEstadoCuenta($event.target.value)"
+                        class="mi-input w-full min-h-10 px-2.5 py-1.5 text-xs font-medium">
+                    <option value="pendiente" {{ in_array($cuenta->estado_contacto, ['pendiente', 'Nuevo'], true) ? 'selected' : '' }}>Pendiente</option>
+                    <option value="enviado" {{ $cuenta->estado_contacto === 'enviado' ? 'selected' : '' }}>Contactado</option>
+                    <option value="respondido" {{ $cuenta->estado_contacto === 'respondido' ? 'selected' : '' }}>En conversación</option>
+                    <option value="descartado" {{ $cuenta->estado_contacto === 'descartado' ? 'selected' : '' }}>Descartado</option>
+                </select>
+            </div>
+        </div>
 
-                <div class="bg-[#FDFCF9] border border-[#344B40]/35 rounded px-4 py-3 min-w-[230px]">
-                    <p class="font-mono text-[10px] uppercase tracking-wider text-[#344B40] font-medium">Próxima acción</p>
+        <!-- FRANJA PRIORITARIA: PRÓXIMA ACCIÓN COMERCIAL + CONTACTO DIRECTO AL DECISOR -->
+        @php
+            $contactoNombreHeader = $decisorPrincipal?->nombre ?: ($empresa->director_nombre ?: 'Sin decisor asignado');
+            $contactoPuestoHeader = $decisorPrincipal?->puesto;
+            $contactoWaHeader = $decisorPrincipal?->telefono_whatsapp ?: $empresa->telefono_whatsapp;
+            $contactoTelHeader = $decisorPrincipal?->telefono_fijo ?: $empresa->telefono_fijo_oficina;
+            $contactoEmailHeader = $decisorPrincipal?->correo ?: ($empresa->correo_corporativo !== 'N/A' ? $empresa->correo_corporativo : null);
+            $waCleanHeader = $contactoWaHeader ? preg_replace('/[^0-9]/', '', $contactoWaHeader) : null;
+            $contactoBloqueado = (bool) $bloqueoNoContactar || (bool) ($decisorPrincipal?->no_contactar);
+        @endphp
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <!-- Próxima acción comercial (jerarquía principal) -->
+            <div class="lg:col-span-6 bg-[#E7ECE9]/70 border border-[#344B40]/40 rounded px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="space-y-1">
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-[#344B40]">Próxima acción comercial</p>
                     @if($proximaAccion)
-                        <p class="text-xs font-semibold text-[#242622] mt-1">{{ $proximaAccion->proxima_accion_texto ?: 'Seguimiento programado' }}</p>
+                        <p class="text-sm font-semibold text-[#242622]">{{ $proximaAccion->proxima_accion_texto ?: 'Seguimiento programado' }}</p>
                         @if($proximaAccion->proxima_accion_en)
-                            <p class="font-mono text-[11px] text-[#5D6058] mt-0.5 tabular-nums">{{ $proximaAccion->proxima_accion_en->format('d M Y · H:i') }}</p>
+                            <p class="font-mono text-xs text-[#344B40] tabular-nums">{{ $proximaAccion->proxima_accion_en->locale('es')->translatedFormat('d M Y · H:i') }}</p>
                         @endif
                     @else
-                        <p class="text-xs text-[#5D6058] mt-1">Sin acción programada</p>
+                        <p class="text-sm font-medium text-[#242622]">Sin acción programada</p>
+                        <p class="text-xs text-[#5D6058]">Define el siguiente paso dentro de una oportunidad comercial.</p>
                     @endif
                 </div>
+                @if(!$proximaAccion)
+                    <button type="button" wire:click="$set('showOportunidadForm', true)" class="mi-btn-primary min-h-10 px-3.5 py-2 text-xs font-medium shrink-0 cursor-pointer">
+                        Programar acción
+                    </button>
+                @endif
+            </div>
+
+            <!-- Decisor y acciones de contacto inmediato (visible sin scroll en móvil) -->
+            <div class="lg:col-span-6 bg-[#FDFCF9] border {{ $contactoBloqueado ? 'border-[#E2C2C0]' : 'border-[#DDD9D0]' }} rounded px-5 py-4 space-y-2.5">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <div>
+                        <p class="text-[11px] font-medium uppercase tracking-wider text-[#5D6058]">Decisor principal</p>
+                        <p class="text-sm font-semibold text-[#242622] mt-0.5">
+                            {{ $contactoNombreHeader }}
+                            @if($contactoPuestoHeader)
+                                <span class="text-xs font-normal text-[#5D6058]">· {{ $contactoPuestoHeader }}</span>
+                            @endif
+                        </p>
+                    </div>
+                    @if($contactoBloqueado)
+                        <span class="px-2 py-0.5 text-[11px] font-medium bg-[#F7EAE9] text-[#8C2D28] border border-[#E2C2C0] rounded-sm">
+                            No contactar
+                        </span>
+                    @endif
+                </div>
+
+                @if($contactoBloqueado)
+                    <p role="alert" class="text-xs text-[#8C2D28] bg-[#F7EAE9] border border-[#E2C2C0] rounded px-3 py-2">
+                        Restricción de no contacto activa{{ $bloqueoNoContactar?->motivo ? ': ' . $bloqueoNoContactar->motivo : '.' }} Los canales de envío directo están bloqueados.
+                    </p>
+                @else
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if($waCleanHeader || $contactoTelHeader)
+                            <a href="tel:{{ $waCleanHeader ?: $contactoTelHeader }}" class="mi-btn-secondary min-h-10 inline-flex items-center px-3 py-1.5 text-xs font-medium">
+                                Llamar
+                            </a>
+                        @endif
+                        @if($waCleanHeader)
+                            <a href="https://wa.me/{{ $waCleanHeader }}" target="_blank" rel="noopener" class="mi-btn-primary min-h-10 inline-flex items-center px-3 py-1.5 text-xs font-medium">
+                                WhatsApp
+                            </a>
+                        @endif
+                        @if($contactoEmailHeader)
+                            <a href="mailto:{{ $contactoEmailHeader }}" class="mi-btn-secondary min-h-10 inline-flex items-center px-3 py-1.5 text-xs font-medium">
+                                Correo
+                            </a>
+                        @endif
+                        @if(!$waCleanHeader && !$contactoTelHeader && !$contactoEmailHeader)
+                            <span class="text-xs text-[#5D6058]">Sin canales directos registrados.</span>
+                        @endif
+                    </div>
+                @endif
             </div>
         </div>
     </header>
@@ -176,16 +244,27 @@
                         <article class="p-6 space-y-4">
                             <div class="flex flex-wrap justify-between items-start gap-3">
                                 <div class="space-y-1">
-                                    <p class="font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">{{ str_replace('_', ' ', $senal->tipo) }}</p>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="px-2 py-0.5 text-[10px] font-medium bg-[#E8F0EC] text-[#28543F] border border-[#C5D8CE] rounded-sm">
+                                            Hecho publicado
+                                        </span>
+                                        <span class="text-[11px] uppercase tracking-wider text-[#5D6058]">{{ str_replace('_', ' ', $senal->tipo) }}</span>
+                                    </div>
                                     <h3 class="text-base font-semibold text-[#242622]">{{ $senal->titulo }}</h3>
                                 </div>
-                                <select aria-label="Estado de vigencia de señal"
-                                        wire:change="actualizarVigenciaSenal({{ $senal->id }}, $event.target.value)"
-                                        class="mi-input px-2.5 py-1 text-[11px] font-mono">
-                                    @foreach(\App\Models\SenalComercial::ESTADOS_VIGENCIA as $vEstado)
-                                        <option value="{{ $vEstado }}" {{ $senal->vigencia_estado === $vEstado ? 'selected' : '' }}>{{ str_replace('_', ' ', $vEstado) }}</option>
-                                    @endforeach
-                                </select>
+                                @if(auth()->user()?->is_admin)
+                                    <select aria-label="Estado de vigencia global de señal"
+                                            wire:change="actualizarVigenciaSenal({{ $senal->id }}, $event.target.value)"
+                                            class="mi-input min-h-9 px-2.5 py-1 text-xs">
+                                        @foreach(\App\Models\SenalComercial::ESTADOS_VIGENCIA as $vEstado)
+                                            <option value="{{ $vEstado }}" {{ $senal->vigencia_estado === $vEstado ? 'selected' : '' }}>{{ ucfirst(str_replace('_', ' ', $vEstado)) }}</option>
+                                        @endforeach
+                                    </select>
+                                @else
+                                    <span class="px-2 py-0.5 text-[11px] bg-[#F5F3EE] border border-[#DDD9D0] text-[#5D6058] rounded-sm">
+                                        {{ ucfirst(str_replace('_', ' ', $senal->vigencia_estado)) }}
+                                    </span>
+                                @endif
                             </div>
 
                             @if($senal->resumen_hecho)
@@ -193,26 +272,49 @@
                             @endif
 
                             @if($senal->vacante)
+                                @php
+                                    $per = $senal->vacante->salario_periodicidad ?? 'desconocida';
+                                    $perLabels = [
+                                        'mensual' => 'mensual',
+                                        'quincenal' => 'quincenal',
+                                        'semanal' => 'semanal',
+                                        'anual' => 'anual',
+                                        'diaria' => 'diario',
+                                    ];
+                                    $perTexto = $perLabels[$per] ?? null;
+                                @endphp
                                 <div class="pt-3 border-t border-[#DDD9D0]/70 space-y-2.5 text-xs">
                                     <div class="flex flex-wrap items-baseline justify-between gap-2">
                                         <span class="font-medium text-[#242622]">
                                             {{ $senal->vacante->titulo_puesto }}
-                                            <span class="font-mono text-[11px] text-[#5D6058]">· {{ $senal->vacante->portal }}</span>
+                                            @if($senal->vacante->portal)
+                                                <span class="text-[11px] text-[#5D6058]">· {{ $senal->vacante->portal }}</span>
+                                            @endif
                                         </span>
                                         @if($senal->vacante->salario_min_mxn || $senal->vacante->salario_max_mxn)
-                                            <span class="font-mono text-xs text-[#28543F] font-medium tabular-nums">
-                                                ${{ number_format($senal->vacante->salario_min_mxn ?? $senal->vacante->salario_max_mxn) }}@if($senal->vacante->salario_max_mxn && $senal->vacante->salario_max_mxn !== $senal->vacante->salario_min_mxn) – ${{ number_format($senal->vacante->salario_max_mxn) }}@endif MXN ({{ $senal->vacante->salario_periodicidad }})
+                                            <span class="font-mono text-xs {{ $perTexto ? 'text-[#28543F]' : 'text-[#7A4F12]' }} font-medium tabular-nums">
+                                                ${{ number_format($senal->vacante->salario_min_mxn ?? $senal->vacante->salario_max_mxn) }}@if($senal->vacante->salario_max_mxn && $senal->vacante->salario_max_mxn !== $senal->vacante->salario_min_mxn) – ${{ number_format($senal->vacante->salario_max_mxn) }}@endif MXN
+                                                @if($perTexto)
+                                                    ({{ $perTexto }})
+                                                @else
+                                                    (periodicidad no especificada)
+                                                @endif
                                             </span>
                                         @endif
                                     </div>
+                                    @if(($senal->vacante->salario_min_mxn || $senal->vacante->salario_max_mxn) && !$perTexto)
+                                        <p class="text-[11px] text-[#7A4F12] bg-[#F6EFE2] border border-[#DECBA8] rounded px-2.5 py-1.5">
+                                            La publicación no indica periodicidad salarial; no asumir monto mensual.
+                                        </p>
+                                    @endif
 
                                     @if(!empty($senal->vacante->erps_mencionados) || !empty($senal->vacante->actividades_manuales_detectadas))
                                         <div class="flex flex-wrap gap-1.5">
                                             @foreach(($senal->vacante->erps_mencionados ?? []) as $erp)
-                                                <span class="font-mono text-[10px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm">ERP: {{ $erp }}</span>
+                                                <span class="text-[11px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm font-medium">ERP: {{ $erp }}</span>
                                             @endforeach
                                             @foreach(($senal->vacante->actividades_manuales_detectadas ?? []) as $act)
-                                                <span class="font-mono text-[10px] px-2 py-0.5 bg-[#EFECE5] text-[#242622] border border-[#DDD9D0] rounded-sm">{{ $act }}</span>
+                                                <span class="text-[11px] px-2 py-0.5 bg-[#EFECE5] text-[#242622] border border-[#DDD9D0] rounded-sm">{{ $act }}</span>
                                             @endforeach
                                         </div>
                                     @endif
@@ -227,14 +329,14 @@
                             @endif
 
                             @if($senal->estimaciones_economicas)
-                                <div class="px-3.5 py-2.5 bg-[#F6EFE2] border border-[#DECBA8] rounded text-xs text-[#7A4F12]">
-                                    <span class="font-semibold">Estimación orientativa (no es hecho comprobado):</span>
-                                    <span class="font-mono tabular-nums">Costo patronal anual estimado ${{ number_format($senal->estimaciones_economicas['costo_patronal_anual_estimado_mxn'] ?? 0) }} MXN.</span>
+                                <div class="px-3.5 py-2.5 bg-[#F6EFE2] border border-[#DECBA8] rounded text-xs text-[#7A4F12] space-y-0.5">
+                                    <p class="font-semibold">Estimación orientativa (no es hecho comprobado)</p>
+                                    <p class="font-mono tabular-nums">Costo patronal anual estimado: ${{ number_format($senal->estimaciones_economicas['costo_patronal_anual_estimado_mxn'] ?? 0) }} MXN.</p>
                                 </div>
                             @endif
 
-                            <p class="font-mono text-[10px] text-[#5D6058] tabular-nums">
-                                Primera detección: {{ optional($senal->detectada_en)->format('d M Y') ?? 'N/A' }} · Última confirmación: {{ optional($senal->ultima_confirmacion_en)->format('d M Y, H:i') ?? 'N/A' }}
+                            <p class="text-[11px] text-[#5D6058] tabular-nums">
+                                Primera detección: {{ optional($senal->detectada_en)->locale('es')->translatedFormat('d M Y') ?? 'N/A' }} · Última confirmación: {{ optional($senal->ultima_confirmacion_en)->locale('es')->translatedFormat('d M Y, H:i') ?? 'N/A' }}
                             </p>
                         </article>
                     @empty
@@ -255,9 +357,9 @@
                 <div class="divide-y divide-[#DDD9D0] max-h-96 overflow-y-auto">
                     @forelse($evidencias as $ev)
                         <div class="px-6 py-4 space-y-1.5">
-                            <div class="flex justify-between items-center font-mono text-[10px] uppercase tracking-wider text-[#5D6058]">
-                                <span>{{ $ev->fuente }} · {{ str_replace('_', ' ', $ev->categoria_dato) }}</span>
-                                <span class="tabular-nums">{{ optional($ev->capturada_en)->format('d M Y · H:i') }}</span>
+                            <div class="flex justify-between items-center text-[11px] text-[#5D6058]">
+                                <span class="uppercase tracking-wider">{{ $ev->fuente }} · {{ str_replace('_', ' ', $ev->categoria_dato) }}</span>
+                                <span class="font-mono text-[10px] tabular-nums">{{ optional($ev->capturada_en)->locale('es')->translatedFormat('d M Y · H:i') }}</span>
                             </div>
                             @if($ev->evidencia_textual)
                                 <p class="text-xs text-[#242622]/90 leading-relaxed max-w-[68ch]">{{ \Illuminate\Support\Str::limit($ev->evidencia_textual, 320) }}</p>
@@ -435,21 +537,27 @@
                             </div>
 
                             @if($op->hipotesis_comercial)
-                                <p class="text-xs text-[#242622]/90 leading-relaxed"><span class="font-semibold text-[#242622]">Hipótesis:</span> {{ $op->hipotesis_comercial }}</p>
+                                <div class="px-3 py-2 bg-[#F5F3EE] border border-[#DDD9D0] rounded text-xs text-[#242622] leading-relaxed">
+                                    <span class="font-semibold text-[#5D6058] uppercase text-[10px] tracking-wider block mb-0.5">Hipótesis comercial</span>
+                                    {{ $op->hipotesis_comercial }}
+                                </div>
                             @endif
                             @if($op->necesidades_confirmadas)
-                                <p class="text-xs text-[#28543F] leading-relaxed"><span class="font-semibold">Confirmado en diagnóstico:</span> {{ $op->necesidades_confirmadas }}</p>
+                                <div class="px-3 py-2 bg-[#E8F0EC] border border-[#C5D8CE] rounded text-xs text-[#28543F] leading-relaxed">
+                                    <span class="font-semibold uppercase text-[10px] tracking-wider block mb-0.5">Confirmado en diagnóstico</span>
+                                    {{ $op->necesidades_confirmadas }}
+                                </div>
                             @endif
                             @if($op->senales->count() > 0)
                                 <div class="flex flex-wrap gap-1.5 pt-1">
                                     @foreach($op->senales as $s)
-                                        <span class="font-mono text-[10px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm">{{ $s->titulo }}</span>
+                                        <span class="text-[11px] px-2 py-0.5 bg-[#E7ECE9] text-[#344B40] rounded-sm">{{ $s->titulo }}</span>
                                     @endforeach
                                 </div>
                             @endif
                             @if($op->proxima_accion_texto)
-                                <p class="font-mono text-[11px] text-[#5D6058] pt-1 tabular-nums">
-                                    Siguiente paso: {{ $op->proxima_accion_texto }}@if($op->proxima_accion_en) · {{ $op->proxima_accion_en->format('d M, H:i') }}@endif
+                                <p class="text-xs text-[#344B40] font-medium pt-1 tabular-nums">
+                                    Siguiente paso: {{ $op->proxima_accion_texto }}@if($op->proxima_accion_en) · {{ $op->proxima_accion_en->locale('es')->translatedFormat('d M Y, H:i') }}@endif
                                 </p>
                             @endif
                         </article>

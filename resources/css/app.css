@@ -80,6 +80,11 @@ input, textarea, select {
     outline-offset: 2px;
 }
 
+section, form, input, select, textarea, button, a {
+    scroll-margin-top: 5.5rem;
+    scroll-margin-bottom: 5rem;
+}
+
 /* Tipografía editorial y tabular */
 .font-editorial {
     font-family: var(--font-serif);

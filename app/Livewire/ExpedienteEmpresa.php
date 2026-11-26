@@ -417,12 +417,23 @@ class ExpedienteEmpresa extends Component
             ->sortBy('proxima_accion_en')
             ->first();
 
+        $decisorPrincipal = $contactos->first();
+        $bloqueoNoContactar = SupresionContacto::buscarBloqueoExpreso(
+            $this->organizacionId,
+            $decisorPrincipal?->telefono_whatsapp ?: $empresa->telefono_whatsapp,
+            $decisorPrincipal?->correo ?: $empresa->correo_corporativo,
+            $empresa->identidad_empresa_hash,
+            $this->prospectoId
+        );
+
         return view('livewire.expediente-empresa', [
             'cuenta' => $cuenta,
             'empresa' => $empresa,
             'senales' => $senales,
             'evidencias' => $evidencias,
             'contactos' => $contactos,
+            'decisorPrincipal' => $decisorPrincipal,
+            'bloqueoNoContactar' => $bloqueoNoContactar,
             'oportunidades' => $oportunidades,
             'proximaAccion' => $proximaAccion,
             'etapas' => Oportunidad::ETAPAS,

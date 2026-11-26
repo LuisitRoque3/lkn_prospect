@@ -1,22 +1,42 @@
 <div class="space-y-8 text-[#242622]">
 
     <!-- HEADER + ESTADO DEL MOTOR -->
+    @php
+        $estadoRaw = (string) ($motorStatus['estado'] ?? 'inactivo');
+        $estadoKey = strtolower($estadoRaw);
+        $estadosMotorMap = [
+            'pausado_post_reinicio' => 'Pausado tras reinicio comercial',
+            'ejecutando' => 'En ejecución',
+            'completado' => 'Completado',
+            'omitido' => 'Omitido sin tareas activas',
+            'parcial' => 'Completado con advertencias',
+            'error' => 'Detenido con error',
+            'inactivo' => 'En espera',
+        ];
+        $estadoLegible = $estadosMotorMap[$estadoKey] ?? ucfirst(str_replace('_', ' ', $estadoKey));
+        $dotColor = $estadoKey === 'ejecutando'
+            ? 'bg-[#344B40]'
+            : ($estadoKey === 'completado'
+                ? 'bg-[#28543F]'
+                : (in_array($estadoKey, ['error', 'parcial'], true) ? 'bg-[#8C2D28]' : 'bg-[#7A4F12]'));
+    @endphp
     <header class="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 pb-6 border-b border-[#DDD9D0]">
         <div>
             <h1 class="font-editorial text-3xl sm:text-4xl text-[#242622]">Administración</h1>
             <p class="text-xs text-[#5D6058] mt-1">Tareas de extracción, organizaciones, asignación de usuarios e historial operativo.</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#5D6058]">
-            <div class="px-3 py-1.5 bg-[#FDFCF9] border border-[#DDD9D0] rounded flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full {{ $motorStatus['estado'] === 'ejecutando' ? 'bg-[#344B40]' : ($motorStatus['estado'] === 'completado' ? 'bg-[#28543F]' : 'bg-[#B8B3A7]') }}" aria-hidden="true"></span>
-                <span>Motor: <strong class="text-[#242622] uppercase">{{ $motorStatus['estado'] }}</strong></span>
+        <div class="flex flex-wrap items-center gap-3 text-xs text-[#5D6058]">
+            <div class="px-3 py-1.5 bg-[#FDFCF9] border border-[#DDD9D0] rounded flex flex-wrap items-center gap-2" title="Código técnico: {{ $estadoRaw }}">
+                <span class="w-2 h-2 rounded-full {{ $dotColor }}" aria-hidden="true"></span>
+                <span>Motor: <strong class="text-[#242622] font-semibold">{{ $estadoLegible }}</strong></span>
+                <span class="font-mono text-[10px] text-[#5D6058]">({{ $estadoRaw }})</span>
                 @if($motorStatus['timestamp'])
-                    <span>· {{ \Carbon\Carbon::parse($motorStatus['timestamp'])->diffForHumans() }}</span>
+                    <span class="tabular-nums">· {{ \Carbon\Carbon::parse($motorStatus['timestamp'])->locale('es')->diffForHumans() }}</span>
                 @endif
             </div>
             <div class="px-3 py-1.5 bg-[#FDFCF9] border border-[#DDD9D0] rounded tabular-nums">
-                Google Places hoy: <strong class="text-[#242622]">{{ $motorStatus['quota_llamadas'] }}</strong>
+                Google Places hoy: <strong class="font-mono text-[#242622]">{{ $motorStatus['quota_llamadas'] }}</strong>
             </div>
         </div>
     </header>
@@ -157,8 +177,8 @@
                                             class="relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border border-transparent transition-colors {{ $config->estado ? 'bg-[#344B40]' : 'bg-[#DDD9D0]' }}">
                                         <span class="pointer-events-none inline-block h-4 w-4 rounded-full bg-[#FDFCF9] transition-transform {{ $config->estado ? 'translate-x-5' : 'translate-x-0.5' }} mt-0.5"></span>
                                     </button>
-                                    <button type="button" wire:click="editarTarea({{ $config->id }})" class="mi-btn-secondary px-3 py-1.5 text-xs cursor-pointer">Editar</button>
-                                    <button type="button" wire:click="eliminarConfig({{ $config->id }})" class="px-3 py-1.5 bg-[#F7EAE9] border border-[#E2C2C0] text-[#8C2D28] rounded text-xs font-medium hover:bg-[#efdad8] cursor-pointer">Eliminar</button>
+                                    <button type="button" wire:click="editarTarea({{ $config->id }})" class="mi-btn-secondary min-h-9 px-3 py-1.5 text-xs cursor-pointer">Editar</button>
+                                    <button type="button" wire:click="eliminarConfig({{ $config->id }})" wire:confirm="¿Eliminar esta tarea programada de extracción?" class="min-h-9 px-3 py-1.5 bg-[#F7EAE9] border border-[#E2C2C0] text-[#8C2D28] rounded text-xs font-medium hover:bg-[#efdad8] cursor-pointer">Eliminar</button>
                                 </div>
                             </div>
                         @endforeach
@@ -184,7 +204,7 @@
                                     <span class="font-mono text-[11px] text-[#8C2D28] tabular-nums">{{ $sat['tasa_duplicados'] }}%</span>
                                 </div>
                                 <p class="text-xs text-[#5D6058]">{{ $sat['ciudad'] }}</p>
-                                <p class="font-mono text-[10px] text-[#5D6058] tabular-nums">Última: {{ \Carbon\Carbon::parse($sat['ultima_ejecucion'])->format('d M Y · H:i') }}</p>
+                                <p class="text-[11px] text-[#5D6058] tabular-nums">Última ejecución: {{ \Carbon\Carbon::parse($sat['ultima_ejecucion'])->locale('es')->translatedFormat('d M Y · H:i') }}</p>
                             </div>
                         @endforeach
                     </div>
@@ -212,7 +232,7 @@
                             <p class="text-sm font-semibold text-[#242622]">{{ $org->nombre }}</p>
                             <p class="font-mono text-[11px] text-[#5D6058] tabular-nums">ID #{{ $org->id }}</p>
                         </div>
-                        <button type="button" wire:click="eliminarOrganizacion({{ $org->id }})" class="px-3 py-1.5 bg-[#F7EAE9] border border-[#E2C2C0] text-[#8C2D28] rounded text-xs font-medium cursor-pointer">Eliminar</button>
+                        <button type="button" wire:click="eliminarOrganizacion({{ $org->id }})" wire:confirm="¿Eliminar esta organización? Esta acción no se puede deshacer." class="min-h-9 px-3 py-1.5 bg-[#F7EAE9] border border-[#E2C2C0] text-[#8C2D28] rounded text-xs font-medium cursor-pointer">Eliminar</button>
                     </div>
                 @endforeach
             </div>
@@ -341,8 +361,8 @@
                                             <span class="font-mono text-[10px] uppercase px-2 py-0.5 bg-[#F7EAE9] text-[#8C2D28] rounded-sm" title="{{ $run->error_mensaje }}">Error</span>
                                         @endif
                                     </td>
-                                    <td class="px-5 py-3.5 font-mono text-[11px] text-[#5D6058] tabular-nums">
-                                        {{ \Carbon\Carbon::parse($run->created_at)->diffForHumans() }}
+                                    <td class="px-5 py-3.5 text-xs text-[#5D6058] tabular-nums">
+                                        {{ \Carbon\Carbon::parse($run->created_at)->locale('es')->diffForHumans() }}
                                     </td>
                                 </tr>
                             @endforeach

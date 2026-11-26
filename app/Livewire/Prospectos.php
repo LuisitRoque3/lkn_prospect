@@ -634,14 +634,38 @@ class Prospectos extends Component
         $this->cargarGirosDisponibles();
     }
 
+    public function limpiarFiltros(): void
+    {
+        $this->search = '';
+        $this->statusFilter = '';
+        $this->priorityFilter = '';
+        $this->fuenteFilter = '';
+        $this->giroFilter = '';
+        $this->vacantesFilter = '';
+        $this->orgFilter = '';
+        $this->resetPage();
+    }
+
     public function render()
     {
         $sortField = in_array($this->sortField, self::ALLOWED_SORT_FIELDS, true) ? $this->sortField : 'creado_at';
         $sortDirection = $this->sortDirection === 'asc' ? 'asc' : 'desc';
 
+        $activeFiltersCount = collect([
+            trim((string) $this->search) !== '',
+            $this->statusFilter !== '',
+            $this->priorityFilter !== '',
+            $this->fuenteFilter !== '',
+            $this->giroFilter !== '',
+            $this->vacantesFilter !== '',
+            $this->orgFilter !== '',
+        ])->filter()->count();
+
         return view('livewire.prospectos', [
             'prospectos' => $this->getFilteredQuery()->orderBy($sortField, $sortDirection)->paginate(15),
-            'girosDisponibles' => $this->girosDisponibles
+            'girosDisponibles' => $this->girosDisponibles,
+            'hasActiveFilters' => $activeFiltersCount > 0,
+            'activeFiltersCount' => $activeFiltersCount,
         ]);
     }
 }
