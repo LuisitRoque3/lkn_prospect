@@ -22,4 +22,8 @@ Route::get('/dashboard', function () {
     return view('dashboard');
 })->name('dashboard')->middleware('auth');
 
+Route::get('/empresas/{cuentaId}', function (int $cuentaId) {
+    return view('expediente', ['cuentaId' => $cuentaId]);
+})->whereNumber('cuentaId')->name('empresas.expediente')->middleware('auth');
+
 Route::get('/track/{uuid}', [\App\Http\Controllers\TrackingController::class, 'track'])->name('tracking.pixel');

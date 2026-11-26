@@ -221,7 +221,9 @@
                     <div class="space-y-2 pl-2">
                         <div class="flex justify-between items-start gap-3">
                             <h3 class="text-base font-black uppercase tracking-tight text-white leading-tight flex-1">
-                                {{ $prospecto->empresa }}
+                                <a href="{{ route('empresas.expediente', $prospecto->id) }}" class="hover:text-[#5e6ad2] transition-colors">
+                                    {{ $prospecto->empresa }}
+                                </a>
                             </h3>
                             <div class="shrink-0">
                                 <select wire:change="updateStatus({{ $prospecto->id }}, $event.target.value)" 
@@ -404,7 +406,11 @@
                                         {{ $prospecto->priority == 'charlie' || !$prospecto->priority ? 'bg-gray-700' : '' }}">
                                     </div>
                                     <div>
-                                        <h4 class="font-black uppercase tracking-tight text-white text-sm">{{ $prospecto->empresa }}</h4>
+                                        <h4 class="font-black uppercase tracking-tight text-white text-sm">
+                                            <a href="{{ route('empresas.expediente', $prospecto->id) }}" class="hover:text-[#5e6ad2] transition-colors">
+                                                {{ $prospecto->empresa }}
+                                            </a>
+                                        </h4>
                                         <p class="text-[10px] text-[#b4bcd0]/50 font-bold uppercase mt-0.5 tracking-wider truncate max-w-[200px]" title="{{ $prospecto->ubicacion_local }}">
                                             📍 {{ $prospecto->ubicacion_local ?: 'Ubicación Desconocida' }}
                                         </p>
