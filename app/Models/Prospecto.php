@@ -80,8 +80,14 @@ class Prospecto extends Model
 
         $attributes = $this->getAttributes();
 
-        // Extraer datos para la tabla maestra
+        // Extraer datos para la tabla maestra y normalizar cadenas vacías a NULL
+        // (evita colisiones en el índice único de telefono_whatsapp con '')
         $masterData = array_intersect_key($attributes, array_flip($masterFields));
+        foreach (['telefono_whatsapp', 'telefono_fijo_oficina', 'correo_corporativo', 'ubicacion_local', 'director_nombre', 'url_origen', 'giro_negocio'] as $nullableCol) {
+            if (array_key_exists($nullableCol, $masterData) && is_string($masterData[$nullableCol]) && trim($masterData[$nullableCol]) === '') {
+                $masterData[$nullableCol] = null;
+            }
+        }
         
         // Extraer datos para la relación pivote
         $pivotData = array_diff_key($attributes, array_flip($masterFields));

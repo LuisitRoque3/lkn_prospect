@@ -184,4 +184,44 @@ class Release10ControlsTest extends TestCase
             'hash_contenido' => $hash,
         ]);
     }
+
+    public function test_creating_multiple_companies_with_empty_whatsapp_normalizes_to_null(): void
+    {
+        [$org, $user] = $this->createOrgAndUser('Org Manual');
+        $this->actingAs($user);
+
+        // Simula registro previo con telefono_whatsapp = '' (como registro histórico)
+        DB::table('prospectos_master')->insert([
+            'empresa' => 'Historica Vacia SA',
+            'telefono_whatsapp' => '',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Crear dos empresas nuevas consecutivas sin WhatsApp (cadena vacía desde Livewire)
+        Livewire::test(\App\Livewire\Prospectos::class)
+            ->set('empresa', 'Empresa Fijo Uno SA')
+            ->set('telefono_whatsapp', '')
+            ->set('telefono_fijo_oficina', '8119907062')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        Livewire::test(\App\Livewire\Prospectos::class)
+            ->set('empresa', 'Empresa Fijo Dos SA')
+            ->set('telefono_whatsapp', '   ')
+            ->set('telefono_fijo_oficina', '4421112233')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('prospectos_master', [
+            'empresa' => 'Empresa Fijo Uno SA',
+            'telefono_whatsapp' => null,
+            'telefono_fijo_oficina' => '8119907062',
+        ]);
+        $this->assertDatabaseHas('prospectos_master', [
+            'empresa' => 'Empresa Fijo Dos SA',
+            'telefono_whatsapp' => null,
+            'telefono_fijo_oficina' => '4421112233',
+        ]);
+    }
 }
