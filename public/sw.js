@@ -1,4 +1,4 @@
-const CACHE_NAME = 'locknode-crm-v2';
+const CACHE_NAME = 'locknode-crm-v3';
 const ASSETS = [
     '/favicon.ico'
 ];
@@ -23,20 +23,23 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-    // Bypasear peticiones de navegación para evitar bugs de redirección en Safari
-    if (event.request.mode === 'navigate') {
+    // Solo cachear peticiones GET; nunca interceptar POST/Livewire/navegación
+    if (event.request.method !== 'GET' || event.request.mode === 'navigate') {
         return;
     }
 
-    // No interceptar peticiones externas/cross-origin (ej. analytics bloqueados por el navegador)
     const requestUrl = new URL(event.request.url);
     if (requestUrl.origin !== self.location.origin) {
+        return;
+    }
+
+    if (requestUrl.pathname.startsWith('/livewire-') || requestUrl.pathname.startsWith('/track/')) {
         return;
     }
 
     event.respondWith(
         caches.match(event.request).then(response => {
             return response || fetch(event.request);
-        }).catch(() => Response.error())
+        })
     );
 });
